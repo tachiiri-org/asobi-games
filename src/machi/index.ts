@@ -12,7 +12,7 @@
 
 import type { GameMount } from '../types';
 import {
-  BREAK_BACK, CITIES, PEOPLE_MAX, buildingById, buildingsFor, cityById,
+  BREAK_BACK, CITIES, PEOPLE_MAX, buildingById, buildingsFor, cityById, workMs,
 } from './data';
 import {
   cityAt, createSpriteCache, drawCity, drawWorld, layoutOf, tileAt,
@@ -26,8 +26,9 @@ import {
 } from './report';
 import { buildWeaponShop } from './shop';
 import {
-  addLog, cityToOpen, deserialize, deserializePeople, incomePer10s, newState, popOfCity,
-  residentsOf, serialize, serializePeople, tilesOf, worldPop,
+  addLog, cityToOpen, deserialize, deserializePeople, finishedWorks, incomePer10s, isWorking,
+  newState, popOfCity, residentsOf, serialize, serializePeople, tilesOf, workKey, workProgress,
+  worldPop,
 } from './state';
 import type { MachiState, Person, Report, TownEvent } from './types';
 
@@ -340,7 +341,17 @@ export const mountMachi: GameMount = (host, ctx) => {
       return;
     }
     const b = buildingById(id);
-    hintEl.textContent = b ? `ここは「${b.label}」。${b.note}。` : '';
+    if (!b) {
+      hintEl.textContent = '';
+      return;
+    }
+    if (isWorking(state, here(), selected)) {
+      const left = Math.max(1, Math.ceil(
+        (state.works[workKey(here(), selected)] - Date.now()) / 1000));
+      hintEl.textContent = `${b.label}を つくって いる ところ。あと ${left}びょう。`;
+      return;
+    }
+    hintEl.textContent = `ここは「${b.label}」。${b.note}。`;
   };
 
   const breakHere = (): void => {
@@ -349,12 +360,16 @@ export const mountMachi: GameMount = (host, ctx) => {
     const id = tiles[selected];
     if (!id) return;
     const b = buildingById(id);
+    // まだ 工事ちゅうなら、やめるだけ なので ぜんぶ もどす。できあがった ものを
+    // こわす ときは 半分。
+    const working = isWorking(state, here(), selected);
     tiles[selected] = null;
-    const back = Math.floor((b?.cost ?? 0) * BREAK_BACK);
+    delete state.works[workKey(here(), selected)];
+    const back = Math.floor((b?.cost ?? 0) * (working ? 1 : BREAK_BACK));
     state.coins += back;
     persist();
     music.sfx('move');
-    toast(`こわした。🪙${back} もどってきた`);
+    toast(working ? `工事を やめた。🪙${back} もどってきた` : `こわした。🪙${back} もどってきた`);
     refresh();
   };
 
@@ -377,9 +392,35 @@ export const mountMachi: GameMount = (host, ctx) => {
     state.coins -= b.cost;
     tiles[selected] = b.id;
     state.stats.built++;
+    // ここでは まだ できあがらない。工事を はじめる だけ——つくって いる ところが
+    // 見えるように、できあがる 時こくを ひかえて おく。じんこうにも もうけにも、
+    // できあがる まで かぞえない（state.ts）。
+    state.works[workKey(here(), selected)] = Date.now() + workMs(b.cost);
     persist();
     music.sfx('build');
-    toast(`${b.label} が できた！`);
+    toast(`${b.label} を つくりはじめた！`);
+    refresh();
+  };
+
+  /** 工事が おわった ものを かたづける。1びょうごとに 見る。 */
+  const finishWorks = (): void => {
+    const done = finishedWorks(state);
+    if (done.length === 0) return;
+    let last = '';
+    for (const key of done) {
+      delete state.works[key];
+      const [cityId, tileText] = key.split(':');
+      const id = tilesOf(state, cityId)[Number(tileText)];
+      const b = id ? buildingById(id) : null;
+      if (!b) continue;
+      last = b.label;
+      addLog(state, `🏗 ${cityById(cityId).name}に ${b.label}が できた`);
+    }
+    persist();
+    if (last) {
+      music.sfx('win');
+      toast(`${last} が できあがった！`);
+    }
     reportPop();
     checkOpen();
     refresh();
@@ -865,6 +906,7 @@ export const mountMachi: GameMount = (host, ctx) => {
     const pick = at[Math.floor(Math.random() * at.length)];
     const label = buildingById(tiles[pick] ?? '')?.label ?? null;
     tiles[pick] = null;
+    delete state.works[workKey(cityId, pick)];
     return label;
   };
 
@@ -920,6 +962,11 @@ export const mountMachi: GameMount = (host, ctx) => {
 
   // ── 1びょうごと。コインが はいり、ときどき 事件が おきる。
   const tick = (): void => {
+    if (loaded) {
+      finishWorks();
+      // えらんで いる マスが 工事ちゅうなら、のこり びょうすうを 進める。
+      if (selected !== null && isWorking(state, here(), selected)) refreshHint();
+    }
     if (loaded && Date.now() >= eventAt) {
       const busy = alarm !== null || modalOpen() || view !== 'city';
       const empty = popOfCity(state, here()) === 0 && residentsOf(people, here()).length === 0;
@@ -955,6 +1002,7 @@ export const mountMachi: GameMount = (host, ctx) => {
         residents: residentsOf(people, city.id),
         selected,
         t,
+        progress: (tile) => workProgress(state, city.id, tile),
         alarm: alarm ? alarm.emoji : null,
       });
     }

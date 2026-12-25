@@ -274,11 +274,86 @@ export const drawBuilding = (
   g.restore();
 };
 
+/**
+ * 工事ちゅうの たてもの。
+ *
+ * できあがった 絵を、下から すすみ ぐあいの ぶんだけ 見せる（上を 切ってしまう）。
+ * そこに 足場と クレーンと ものさしを かぶせると、「いま つくっている」のが
+ * ひとめで 分かる。絵は たてもの ごとに 用意しないので、たてものが ふえても
+ * ここは 変わらない。
+ */
+export const drawWork = (
+  g: CanvasRenderingContext2D, b: Building,
+  cx: number, baseY: number, w: number, prog: number, t: number,
+): void => {
+  const top = w * 2.4;
+
+  g.save();
+  g.beginPath();
+  g.rect(cx - w * 1.3, baseY - top * prog, w * 2.6, top * prog + 1);
+  g.clip();
+  drawBuilding(g, b, cx, baseY, w);
+  g.restore();
+
+  // 足場。できて いく ぶんだけ のびる。
+  const poleH = Math.max(w * 0.5, top * prog + w * 0.25);
+  g.save();
+  g.strokeStyle = '#b45309';
+  g.lineWidth = Math.max(1.5, w * 0.06);
+  g.beginPath();
+  for (const dx of [-w * 0.6, w * 0.6]) {
+    g.moveTo(cx + dx, baseY);
+    g.lineTo(cx + dx, baseY - poleH);
+  }
+  for (const f of [0.35, 0.72]) {
+    g.moveTo(cx - w * 0.6, baseY - poleH * f);
+    g.lineTo(cx + w * 0.6, baseY - poleH * f);
+  }
+  g.stroke();
+
+  // クレーン。うでが ゆっくり ふれる。
+  const mastX = cx + w * 0.85;
+  const mastTop = baseY - poleH - w * 0.5;
+  g.strokeStyle = '#eab308';
+  g.beginPath();
+  g.moveTo(mastX, baseY);
+  g.lineTo(mastX, mastTop);
+  const armX = mastX - w * (0.8 + Math.sin(t * 1.3) * 0.25);
+  g.lineTo(armX, mastTop + w * 0.12);
+  g.stroke();
+  g.beginPath();
+  g.moveTo(armX, mastTop + w * 0.12);
+  g.lineTo(armX, mastTop + w * 0.55);
+  g.stroke();
+  g.fillStyle = '#eab308';
+  g.fillRect(armX - w * 0.1, mastTop + w * 0.55, w * 0.2, w * 0.18);
+
+  // ものさし。あと どれだけで できるか。
+  const barW = w * 1.2;
+  const barY = baseY - poleH - w * 0.95;
+  g.fillStyle = 'rgba(255,255,255,.9)';
+  g.fillRect(cx - barW / 2, barY, barW, w * 0.18);
+  g.fillStyle = '#f59e0b';
+  g.fillRect(cx - barW / 2, barY, barW * prog, w * 0.18);
+  g.strokeStyle = 'rgba(0,0,0,.5)';
+  g.lineWidth = 1;
+  g.strokeRect(cx - barW / 2, barY, barW, w * 0.18);
+  g.restore();
+
+  g.font = `${Math.round(w * 0.42)}px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
+  g.textAlign = 'center';
+  g.fillText('🚧', cx - w * 0.78, baseY);
+  // はたらいて いる 人。上下に はねる。
+  g.fillText('👷', cx + w * 0.34, baseY - Math.abs(Math.sin(t * 4)) * w * 0.22);
+};
+
 export type CityView = {
   readonly city: City;
   readonly tiles: readonly (string | null)[];
   readonly residents: readonly Person[];
   readonly selected: number | null;
+  /** そのマスの 工事の すすみ ぐあい（0〜1）。1 なら できあがり。 */
+  readonly progress?: (tile: number) => number;
   /** うごきの もと（びょう）。歩く いちと ゆれに つかう。 */
   readonly t: number;
   /** 事件の しるし。出ている あいだ、まちの 上に 大きく 出す。 */
@@ -344,12 +419,12 @@ export const drawCity = (
       const py = lay.gridTop + r * lay.tileH;
       g.fillStyle = 'rgba(255,255,255,.3)';
       g.fillRect(px + 2, py + 2, lay.tileW - 4, lay.tileH - 4);
-      drawBuilding(
-        g, b,
-        lay.padX + (c + 0.5) * lay.tileW,
-        lay.gridTop + (r + 1) * lay.tileH,
-        lay.tileW * (0.62 + r * 0.06),
-      );
+      const cx = lay.padX + (c + 0.5) * lay.tileW;
+      const baseY = lay.gridTop + (r + 1) * lay.tileH;
+      const bw = lay.tileW * (0.62 + r * 0.06);
+      const prog = view.progress ? view.progress(r * COLS + c) : 1;
+      if (prog < 1) drawWork(g, b, cx, baseY, bw, prog, view.t);
+      else drawBuilding(g, b, cx, baseY, bw);
     }
   }
 

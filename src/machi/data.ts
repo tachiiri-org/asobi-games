@@ -24,6 +24,14 @@ export const START_COINS = 300;
 /** こわしたときに もどる わりあい。 */
 export const BREAK_BACK = 0.5;
 
+/**
+ * たてものが できあがるまでの 時間（ミリびょう）。
+ *
+ * 建てた しゅんかんに できあがると、つくっている ところが 見られない。かと いって
+ * 長く すると、小さい 子は 待てない。いえは 4びょう ほど、まちの めじるしは 15びょう。
+ */
+export const workMs = (cost: number): number => Math.min(15000, 3000 + cost * 15);
+
 /** すんでいる キャラ1人に つき、そのまちの もうけが これだけ ふえる。 */
 export const RESIDENT_BONUS = 0.1;
 

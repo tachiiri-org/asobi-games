@@ -131,6 +131,13 @@ export type MachiState = {
   opened: string[];
   /** ぶきやで かった どうぐ。id → かず。 */
   weapons: Record<string, number>;
+  /**
+   * いま 工事している ところ。「まちのid:マスの番号」→ できあがる 時こく（ミリびょう）。
+   *
+   * 時こくで 持つので、画面を 閉じて いた あいだも 工事は 進む。かかる 時間は
+   * たてものの ねだんから 決まる（data.ts の workMs）ので、始めた 時こくは 持たない。
+   */
+  works: Record<string, number>;
   /** BGMを 鳴らすか。端末では なく その子の 持ちものなので、保存に のこす。 */
   music: boolean;
   /** さいきんの できごと。新しいものが さき。30件まで。 */

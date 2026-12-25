@@ -7,7 +7,9 @@
 // 読めなかった ときに 書かない決まりは あそびば側（save.ts）が 持っているので、
 // ここは 形の 面倒だけ 見る。欄が 1つ 欠けただけで 開けなくなる 形には しない。
 
-import { BUILDINGS, CITIES, DOT, PEOPLE_MAX, RESIDENT_BONUS, START_COINS, TILES, buildingById } from './data';
+import {
+  BUILDINGS, CITIES, DOT, PEOPLE_MAX, RESIDENT_BONUS, START_COINS, TILES, buildingById, workMs,
+} from './data';
 import type { MachiState, PeopleSave, Person } from './types';
 
 export const blankDots = (): string => '.'.repeat(DOT * DOT);
@@ -19,6 +21,7 @@ export const newState = (): MachiState => ({
   tiles: { [CITIES[0].id]: new Array<string | null>(TILES).fill(null) },
   opened: [CITIES[0].id],
   weapons: {},
+  works: {},
   music: true,
   log: [],
   stats: { built: 0, drawn: 0, maxPop: 0, won: 0, lost: 0 },
@@ -29,6 +32,35 @@ export const LOG_MAX = 30;
 export const addLog = (state: MachiState, text: string): void => {
   state.log.unshift({ at: Date.now(), text });
   if (state.log.length > LOG_MAX) state.log.length = LOG_MAX;
+};
+
+/** 工事の ひかえの 鍵。まちと マスで 1つ。 */
+export const workKey = (cityId: string, tile: number): string => `${cityId}:${tile}`;
+
+/** そのマスは まだ 工事ちゅうか。 */
+export const isWorking = (state: MachiState, cityId: string, tile: number): boolean =>
+  (state.works[workKey(cityId, tile)] ?? 0) > Date.now();
+
+/**
+ * 工事の すすみ ぐあい（0〜1）。できあがって いれば 1。
+ *
+ * かかる 時間は ねだんから 決まるので、できあがる 時こく 1つから 逆に たどれる。
+ */
+export const workProgress = (state: MachiState, cityId: string, tile: number): number => {
+  const end = state.works[workKey(cityId, tile)];
+  if (!end) return 1;
+  const id = tilesOf(state, cityId)[tile];
+  const span = workMs(id ? buildingById(id)?.cost ?? 0 : 0);
+  if (span <= 0) return 1;
+  const left = end - Date.now();
+  if (left <= 0) return 1;
+  return Math.max(0, Math.min(1, 1 - left / span));
+};
+
+/** できあがった ものの 鍵を 返す（ひかえからは 消さない）。 */
+export const finishedWorks = (state: MachiState): string[] => {
+  const now = Date.now();
+  return Object.keys(state.works).filter((k) => state.works[k] <= now);
 };
 
 /** そのまちの ごばん。まだ 無ければ つくる。 */
@@ -43,9 +75,10 @@ export const tilesOf = (state: MachiState, cityId: string): (string | null)[] =>
 /** そのまちの じんこう（建てた ものに すめる 人の かず）。 */
 export const popOfCity = (state: MachiState, cityId: string): number => {
   let sum = 0;
-  for (const id of tilesOf(state, cityId)) {
-    if (id) sum += buildingById(id)?.pop ?? 0;
-  }
+  // 工事ちゅうの ものは まだ かぞえない。できあがる のを 待つ ことに 意味が 出る。
+  tilesOf(state, cityId).forEach((id, tile) => {
+    if (id && !isWorking(state, cityId, tile)) sum += buildingById(id)?.pop ?? 0;
+  });
   return sum;
 };
 
@@ -70,9 +103,9 @@ export const incomePer10s = (state: MachiState, people: readonly Person[]): numb
   let sum = 0;
   for (const city of CITIES) {
     let base = 0;
-    for (const id of tilesOf(state, city.id)) {
-      if (id) base += buildingById(id)?.coin ?? 0;
-    }
+    tilesOf(state, city.id).forEach((id, tile) => {
+      if (id && !isWorking(state, city.id, tile)) base += buildingById(id)?.coin ?? 0;
+    });
     if (base === 0) continue;
     sum += base * (1 + RESIDENT_BONUS * residentsOf(people, city.id).length);
   }
@@ -123,6 +156,21 @@ export const deserialize = (raw: string): MachiState | null => {
     // 事件・ぶき・レポートより まえの 保存にも、無い 欄が ある。欄が 1つ 欠けた
     // だけで 開けなくなる 形には しない。
     if (!state.weapons || typeof state.weapons !== 'object') state.weapons = {};
+
+    // 工事の ひかえ。たてものが 無い マスの ぶんは 捨て、先の 時こくは 切りつめる
+    // （端末の 時計が ずれて いても、いつまでも 工事ちゅうに ならないように）。
+    const works: Record<string, number> = {};
+    const now = Date.now();
+    for (const [key, end] of Object.entries(got.works ?? {})) {
+      if (typeof end !== 'number' || !Number.isFinite(end)) continue;
+      const [cityId, tileText] = key.split(':');
+      const tile = Number(tileText);
+      if (!CITIES.some((c) => c.id === cityId) || !Number.isInteger(tile)) continue;
+      const id = tiles[cityId]?.[tile];
+      if (!id) continue;
+      works[key] = Math.min(end, now + workMs(buildingById(id)?.cost ?? 0));
+    }
+    state.works = works;
     if (typeof state.music !== 'boolean') state.music = true;
     if (!Array.isArray(state.log)) state.log = [];
     state.log = state.log
