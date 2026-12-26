@@ -7,7 +7,7 @@
 // キャラは 自分で かいた 16×16 の 点。毎コマ 256の 点を 置き直すと おもいので、
 // 1人ぶんを 小さな canvas に 焼いて おいて、それを 貼る。
 
-import { COLS, DOT, LAND, PALETTE, ROWS, buildingById } from './data';
+import { COLS, DOT, LAND, PALETTE, ROWS, buildingById, furnitureById } from './data';
 import type { Building, City, Person } from './types';
 
 export type Layout = {
@@ -369,6 +369,38 @@ export const drawWork = (
   g.fillText('👷', cx + w * 0.34, baseY - Math.abs(Math.sin(t * 4)) * w * 0.22);
 };
 
+/**
+ * すんで いる 人の いま。
+ *
+ * 道を 歩くだけだと、おうちが ただの 絵に なる。ときどき 入って、しばらくして
+ * 出てくる ように した。どの おうちに 入るかは 時間から 決まる（覚えて おく もの
+ * を ふやさない）ので、絵を 描く 側も、へやの 中を 見る 側も、同じ 答えに なる。
+ */
+export type Spot = {
+  readonly index: number;
+  readonly person: Person;
+  readonly mode: 'road' | 'enter' | 'inside' | 'exit';
+  /** 行き先の マス。道を 歩いて いる あいだは -1。 */
+  readonly tile: number;
+  /** 入る・出る とちゅうの すすみ ぐあい（0〜1）。 */
+  readonly f: number;
+};
+
+export const residentSpots = (
+  residents: readonly Person[], homes: readonly number[], t: number,
+): Spot[] => residents.map((person, index) => {
+  if (homes.length === 0) return { index, person, mode: 'road' as const, tile: -1, f: 0 };
+  const period = 26 + (index % 5) * 6;
+  const at = t + index * 9;
+  const cycle = Math.floor(at / period);
+  const ph = (at % period) / period;
+  const tile = homes[(index + cycle) % homes.length];
+  if (ph < 0.55) return { index, person, mode: 'road' as const, tile: -1, f: 0 };
+  if (ph < 0.62) return { index, person, mode: 'enter' as const, tile, f: (ph - 0.55) / 0.07 };
+  if (ph < 0.9) return { index, person, mode: 'inside' as const, tile, f: 1 };
+  return { index, person, mode: 'exit' as const, tile, f: 1 - (ph - 0.9) / 0.1 };
+});
+
 export type CityView = {
   readonly city: City;
   readonly tiles: readonly (string | null)[];
@@ -485,17 +517,63 @@ export const drawCity = (
   g.setLineDash([]);
 
   const size = Math.min(40, Math.max(22, roadH * 0.42));
-  view.residents.forEach((p, i) => {
+  // 入れる おうち（できあがって いる ものだけ）。
+  const homes: number[] = [];
+  view.tiles.forEach((id, i) => {
+    if (id && (!view.progress || view.progress(i) >= 1)) homes.push(i);
+  });
+
+  for (const spot of residentSpots(view.residents, homes, view.t)) {
+    const i = spot.index;
     const lane = i % 2;
     const speed = 16 + (i % 5) * 5;
     const dir = lane === 0 ? 1 : -1;
     const span = w + size * 2;
     const raw = (view.t * speed + i * 97) % span;
-    const x = dir === 1 ? raw - size : w + size - raw;
-    const baseY = lay.streetTop + roadH * (lane === 0 ? 0.46 : 0.96) - 2;
+    const roadX = dir === 1 ? raw - size : w + size - raw;
+    const roadY = lay.streetTop + roadH * (lane === 0 ? 0.46 : 0.96) - 2;
     const bob = Math.abs(Math.sin((view.t * speed) / 9 + i)) * 3;
-    drawPerson(g, cache, p, x, baseY - bob, size, dir === -1);
-  });
+
+    if (spot.mode === 'road') {
+      drawPerson(g, cache, spot.person, roadX, roadY - bob, size, dir === -1);
+      continue;
+    }
+
+    const c = spot.tile % COLS;
+    const r = Math.floor(spot.tile / COLS);
+    const doorX = lay.padX + (c + 0.5) * lay.tileW;
+    const doorY = lay.gridTop + (r + 1) * lay.tileH;
+    const bw = lay.tileW * (0.62 + r * 0.06);
+
+    if (spot.mode === 'inside') {
+      // まどから 顔を 出す。だれが どの おうちに いるかが 分かる。
+      const wx = doorX;
+      const wy = doorY - bw * 0.62;
+      const ws = bw * 0.46;
+      g.save();
+      g.fillStyle = '#fde68a';
+      g.strokeStyle = 'rgba(0,0,0,.5)';
+      g.lineWidth = 2;
+      g.fillRect(wx - ws / 2, wy - ws / 2, ws, ws);
+      g.strokeRect(wx - ws / 2, wy - ws / 2, ws, ws);
+      g.beginPath();
+      g.rect(wx - ws / 2 + 2, wy - ws / 2 + 2, ws - 4, ws - 4);
+      g.clip();
+      drawPerson(g, cache, spot.person, wx, wy + ws * 0.55, ws * 0.95, false);
+      g.restore();
+      continue;
+    }
+
+    // 入る とちゅう・出る とちゅう。道と げんかんの あいだを すべる。
+    const f = spot.f;
+    drawPerson(
+      g, cache, spot.person,
+      roadX + (doorX - roadX) * f,
+      roadY + (doorY - roadY) * f - bob * (1 - f),
+      size * (1 - f * 0.45),
+      dir === -1,
+    );
+  }
 
   // 事件。まちの 上に かぶせる。赤い ふちと、ゆれる しるしで「ふつうでは ない」のを
   // ひとめで 分かるように する。
@@ -523,6 +601,151 @@ export const drawCity = (
     g.fillStyle = '#fff';
     g.fillText('このまちには まだ だれも いない', w / 2, lay.streetTop + roadH * 0.34);
   }
+};
+
+// ── おうちの なか ───────────────────────────────────────────────────
+
+/** へやの 置き場の ならび（よこ4 × たて2）。絵と、さわった ところの 両方で つかう。 */
+const roomBox = (w: number, h: number): {
+  pad: number; floorTop: number; slotW: number; slotH: number;
+} => {
+  const pad = Math.round(w * 0.04);
+  const floorTop = Math.round(h * 0.52);
+  return {
+    pad,
+    floorTop,
+    slotW: (w - pad * 2) / 4,
+    slotH: (h - floorTop - pad * 2) / 2,
+  };
+};
+
+/** へやの どの 置き場を さわったか。そとなら null。 */
+export const roomSlotAt = (w: number, h: number, x: number, y: number): number | null => {
+  const box = roomBox(w, h);
+  const col = Math.floor((x - box.pad) / box.slotW);
+  const row = Math.floor((y - box.floorTop - box.pad) / box.slotH);
+  if (col < 0 || col > 3 || row < 0 || row > 1) return null;
+  return row * 4 + col;
+};
+
+export type RoomView = {
+  readonly building: Building;
+  readonly cityName: string;
+  readonly slots: readonly (string | null)[];
+  readonly selected: number | null;
+  /** いま 中に いる 人。 */
+  readonly inside: readonly Person[];
+  readonly t: number;
+};
+
+/** おうちの 中。かべと ゆかと、置き場の ごばん。 */
+export const drawRoom = (
+  g: CanvasRenderingContext2D, w: number, h: number, cache: SpriteCache, view: RoomView,
+): void => {
+  const box = roomBox(w, h);
+
+  // かべ。たてものの 色を うすくして つかう（どの たてものの 中かが 分かる）。
+  const wall = g.createLinearGradient(0, 0, 0, box.floorTop);
+  wall.addColorStop(0, view.building.body);
+  wall.addColorStop(1, '#fffdf7');
+  g.fillStyle = wall;
+  g.fillRect(0, 0, w, box.floorTop);
+
+  // まど。そとの 空が 見える。
+  const ww = w * 0.26;
+  const wh = box.floorTop * 0.42;
+  const wx = w * 0.62;
+  const wy = box.floorTop * 0.22;
+  g.fillStyle = '#bae6fd';
+  g.fillRect(wx, wy, ww, wh);
+  g.strokeStyle = view.building.roof;
+  g.lineWidth = 4;
+  g.strokeRect(wx, wy, ww, wh);
+  g.beginPath();
+  g.moveTo(wx + ww / 2, wy);
+  g.lineTo(wx + ww / 2, wy + wh);
+  g.moveTo(wx, wy + wh / 2);
+  g.lineTo(wx + ww, wy + wh / 2);
+  g.stroke();
+
+  // ドア。
+  const dw = w * 0.14;
+  const dh = box.floorTop * 0.5;
+  g.fillStyle = '#92400e';
+  g.fillRect(w * 0.08, box.floorTop - dh, dw, dh);
+  g.fillStyle = '#fbbf24';
+  g.beginPath();
+  g.arc(w * 0.08 + dw * 0.8, box.floorTop - dh * 0.5, Math.max(2, w * 0.008), 0, Math.PI * 2);
+  g.fill();
+
+  // ゆか。
+  g.fillStyle = '#c2a06b';
+  g.fillRect(0, box.floorTop, w, h - box.floorTop);
+  g.strokeStyle = 'rgba(0,0,0,.12)';
+  g.lineWidth = 2;
+  for (let i = 1; i < 6; i++) {
+    g.beginPath();
+    g.moveTo((w / 6) * i, box.floorTop);
+    g.lineTo((w / 6) * i, h);
+    g.stroke();
+  }
+
+  // 中に いる 人。かべの 前に 立つ。
+  const size = Math.min(44, box.floorTop * 0.42);
+  view.inside.slice(0, 5).forEach((person, i) => {
+    const x = w * (0.2 + i * 0.16);
+    const bob = Math.abs(Math.sin(view.t * 3 + i)) * 3;
+    drawPerson(g, cache, person, x, box.floorTop - 2 - bob, size, i % 2 === 1);
+  });
+  if (view.inside.length === 0) {
+    g.font = `bold ${Math.round(Math.min(15, w * 0.034))}px 'Hiragino Maru Gothic ProN',system-ui,sans-serif`;
+    g.textAlign = 'left';
+    g.fillStyle = 'rgba(120,53,15,.75)';
+    g.fillText('いまは だれも いない', w * 0.08, box.floorTop * 0.78);
+  }
+
+  // 置き場。空いて いる ところは 点せん、置いて ある ものは 絵文字。
+  for (let i = 0; i < 8; i++) {
+    const col = i % 4;
+    const row = Math.floor(i / 4);
+    const x = box.pad + col * box.slotW;
+    const y = box.floorTop + box.pad + row * box.slotH;
+    const id = view.slots[i];
+    g.save();
+    if (i === view.selected) {
+      g.strokeStyle = '#f59e0b';
+      g.lineWidth = 3;
+      g.setLineDash([6, 4]);
+      g.lineDashOffset = -view.t * 10;
+    } else {
+      g.strokeStyle = 'rgba(120,53,15,.35)';
+      g.lineWidth = 2;
+      g.setLineDash(id ? [] : [5, 5]);
+    }
+    g.strokeRect(x + 3, y + 3, box.slotW - 6, box.slotH - 6);
+    g.restore();
+    if (!id) continue;
+    const item = furnitureById(id);
+    if (!item) continue;
+    g.fillStyle = 'rgba(0,0,0,.14)';
+    g.beginPath();
+    g.ellipse(x + box.slotW / 2, y + box.slotH * 0.86, box.slotW * 0.3, box.slotH * 0.08, 0, 0, Math.PI * 2);
+    g.fill();
+    g.font = `${Math.round(Math.min(box.slotW, box.slotH) * 0.6)}px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(item.emoji, x + box.slotW / 2, y + box.slotH * 0.48);
+    g.textBaseline = 'alphabetic';
+  }
+
+  // どの たてものの 中か。
+  g.font = `bold ${Math.round(Math.min(16, w * 0.036))}px 'Hiragino Maru Gothic ProN',system-ui,sans-serif`;
+  g.textAlign = 'left';
+  g.lineWidth = 3;
+  g.strokeStyle = 'rgba(255,255,255,.85)';
+  g.strokeText(`${view.cityName}の ${view.building.label}`, 10, 22);
+  g.fillStyle = '#78350f';
+  g.fillText(`${view.cityName}の ${view.building.label}`, 10, 22);
 };
 
 // ── せかいちず ─────────────────────────────────────────────────────
@@ -553,6 +776,8 @@ export type WorldView = {
   readonly here: string;
   readonly pop: number;
   readonly t: number;
+  /** いま 事件が おきている まち。「！」を 出す。 */
+  readonly alarms?: readonly string[];
 };
 
 export const drawWorld = (
@@ -598,6 +823,25 @@ export const drawWorld = (
     g.strokeStyle = '#fff';
     g.lineWidth = 2;
     g.stroke();
+
+    // 事件が おきている まちは、点の 上に「！」が はねる。地図を 見れば どこで
+    // 何が おきているか 分かる。
+    if (view.alarms?.includes(city.id)) {
+      const hop = Math.abs(Math.sin(view.t * 5)) * 6;
+      g.beginPath();
+      g.arc(p.x, p.y - 20 - hop, 9, 0, Math.PI * 2);
+      g.fillStyle = '#dc2626';
+      g.fill();
+      g.strokeStyle = '#fff';
+      g.lineWidth = 2;
+      g.stroke();
+      g.font = `bold 14px 'Hiragino Maru Gothic ProN',system-ui,sans-serif`;
+      g.fillStyle = '#fff';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('!', p.x, p.y - 19 - hop);
+      g.textBaseline = 'alphabetic';
+    }
 
     g.font = `bold 11px 'Hiragino Maru Gothic ProN',system-ui,sans-serif`;
     const label = open ? city.name : `🔒 ${city.needPop}人`;

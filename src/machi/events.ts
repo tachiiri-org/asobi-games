@@ -11,6 +11,12 @@ import { PALETTE } from './data';
 import type { EventKind, Person, TownEvent } from './types';
 import { weaponById } from './shop';
 
+/**
+ * 事件。
+ *
+ * どろぼうは はじめ 🥷 だったが「こわい」と 言われたので 🦝 に した。小さい 子が
+ * 遊ぶので、おどろかせる 絵は つかわない。
+ */
 export const EVENTS: readonly TownEvent[] = [
   {
     id: 'fire', label: 'かじだ！', emoji: '🔥', kind: 'fire', need: 14, prize: 220, damage: 150, breaks: true,
@@ -19,8 +25,8 @@ export const EVENTS: readonly TownEvent[] = [
     lose: 'けせなかった…… たてものが 1つ やけてしまった。',
   },
   {
-    id: 'thief', label: 'どろぼう！', emoji: '🥷', kind: 'thief', need: 12, prize: 200, damage: 180, breaks: false,
-    warn: 'コインを ねらう どろぼうが きた！ つかまえよう。',
+    id: 'thief', label: 'どろぼう！', emoji: '🦝', kind: 'thief', need: 12, prize: 200, damage: 180, breaks: false,
+    warn: 'コインを ねらう いたずらっ子が きた！ つかまえよう。',
     win: 'つかまえた！ おとしていった コインを ひろった。',
     lose: 'にげられた…… コインを もっていかれた。',
   },

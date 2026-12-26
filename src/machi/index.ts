@@ -12,12 +12,14 @@
 
 import type { GameMount } from '../types';
 import {
-  BREAK_BACK, CITIES, PEOPLE_MAX, buildingById, buildingsFor, cityById, workMs,
+  BREAK_BACK, CITIES, FURNITURE, PEOPLE_MAX, buildingById, buildingsFor, cityById, furnitureById,
+  workMs,
 } from './data';
 import {
-  cityAt, createSpriteCache, drawCity, drawWorld, layoutOf, tileAt,
+  cityAt, createSpriteCache, drawCity, drawRoom, drawWorld, layoutOf, residentSpots, roomSlotAt,
+  tileAt,
 } from './draw';
-import { buildBattle, pickEvent } from './events';
+import { buildBattle, pickEvent, powerOf } from './events';
 import { createMusic } from './music';
 import { buildDrawEditor, buildPeopleList } from './people';
 import {
@@ -27,8 +29,8 @@ import {
 import { buildWeaponShop } from './shop';
 import {
   addLog, cityToOpen, deserialize, deserializePeople, finishedWorks, incomePer10s, isWorking,
-  newState, popOfCity, residentsOf, serialize, serializePeople, tilesOf, workKey, workProgress,
-  worldPop,
+  newState, popOfCity, residentsOf, roomOf, serialize, serializePeople, tilesOf, workKey,
+  workProgress, worldPop,
 } from './state';
 import type { MachiState, Person, Report, TownEvent } from './types';
 
@@ -44,6 +46,9 @@ const CSS = `
 .mc-sub{font-size:.68rem;color:#a16207}
 .mc-stats{text-align:right;font-weight:700;font-size:.8rem;color:#b45309;white-space:nowrap}
 .mc-btn.off{background:#64748b;border-bottom-color:#334155;filter:grayscale(.4)}
+.mc-btn.ring{animation:mc-ring 1s ease-in-out infinite}
+@keyframes mc-ring{0%,100%{box-shadow:0 0 0 0 rgba(220,38,38,.9)}50%{box-shadow:0 0 0 5px rgba(220,38,38,0)}}
+@media (prefers-reduced-motion: reduce){.mc-btn.ring{animation:none;box-shadow:0 0 0 3px #dc2626}}
 .mc-stage{display:block;width:100%;border-radius:12px;background:#bae6fd}
 .mc-row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 .mc-row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:8px}
@@ -205,8 +210,11 @@ export const mountMachi: GameMount = (host, ctx) => {
   let state: MachiState = newState();
   let people: Person[] = [];
   let reports: Report[] = [];
-  let view: 'city' | 'world' = 'city';
+  let view: 'city' | 'world' | 'room' = 'city';
   let selected: number | null = null;
+  /** 中を 見て いる おうちの マスと、えらんで いる 置き場。 */
+  let roomTile: number | null = null;
+  let roomSlot: number | null = null;
   let coinAcc = 0;
   let startedAt = Date.now();
   let loaded = false;
@@ -214,8 +222,17 @@ export const mountMachi: GameMount = (host, ctx) => {
   let frame = 0;
   let tickTimer: ReturnType<typeof setInterval> | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
-  /** いま 出ている 事件。canvas に しるしを 出すのと、二重に 出さない ための 目じるし。 */
+  /** いま たたかって いる 事件と、その まち。 */
   let alarm: TownEvent | null = null;
+  let alarmCity = '';
+  /**
+   * ほかの まちで 待って いる 事件。
+   *
+   * 見ている まちだけで 事件が おきると、まちが ふえても ひとつ ぶんの 世界しか
+   * 動かない。よその まちでも おきて、地図に「！」で しらせる。行けば いっしょに
+   * たたかえるし、行かなければ そのまちの 人たちだけで なんとかする。
+   */
+  const pending = new Map<string, { event: TownEvent; deadline: number }>();
   const music = createMusic();
   /** つぎの 事件の 時こく。 */
   let eventAt = 0;
@@ -315,10 +332,15 @@ export const mountMachi: GameMount = (host, ctx) => {
 
   const refreshHeader = (): void => {
     const city = cityById(here());
-    cityEl.textContent = view === 'world' ? 'せかいちず' : city.name;
+    const roomB = view === 'room' && roomTile !== null
+      ? buildingById(tilesOf(state, city.id)[roomTile] ?? '')
+      : null;
+    cityEl.textContent = view === 'world' ? 'せかいちず' : roomB ? roomB.label : city.name;
     subEl.textContent = view === 'world'
       ? `ひらいた まち ${state.opened.length}/${CITIES.length}`
-      : `${city.country} ・ このまち ${popOfCity(state, city.id)}人 ・ すんでいる ${residentsOf(people, city.id).length}人`;
+      : roomB
+        ? `${city.name}の なか ・ 家具を おける`
+        : `${city.country} ・ このまち ${popOfCity(state, city.id)}人 ・ すんでいる ${residentsOf(people, city.id).length}人`;
     const per10 = incomePer10s(state, people);
     // 毎びょう 呼ばれる ところなので、中身が 同じなら さわらない。
     const html = `🪙 ${Math.floor(state.coins)}<br>👥 ${worldPop(state)}人<br>`
@@ -327,6 +349,12 @@ export const mountMachi: GameMount = (host, ctx) => {
   };
 
   const refreshHint = (): void => {
+    if (view === 'room') {
+      hintEl.textContent = roomSlot === null
+        ? 'ゆかの 四かくを タップして、下から 家具を えらぼう。'
+        : 'この ばしょに 置く ものを、下から えらんでね。';
+      return;
+    }
     if (view === 'world') {
       hintEl.textContent = 'いきたい まちを 下の ボタンか 地図の 点から えらぼう。🔒 の まちは、せかいの じんこうが とどくと ひらく。';
       return;
@@ -477,11 +505,111 @@ export const mountMachi: GameMount = (host, ctx) => {
     }
   };
 
+  /** 家具を 置く・どける。 */
+  const placeFurniture = (id: string): void => {
+    if (roomTile === null) return;
+    if (roomSlot === null) {
+      toast('まず 置き場を タップして えらんでね');
+      return;
+    }
+    const slots = roomOf(state, here(), roomTile);
+    if (slots[roomSlot]) {
+      toast('そこには もう 置いて ある');
+      return;
+    }
+    const item = furnitureById(id);
+    if (!item) return;
+    if (state.coins < item.cost) {
+      toast(`コインが たりない（あと 🪙${item.cost - Math.floor(state.coins)}）`);
+      return;
+    }
+    state.coins -= item.cost;
+    slots[roomSlot] = item.id;
+    addLog(state, `${item.emoji} ${cityById(here()).name}の おうちに ${item.label}を おいた`);
+    persist();
+    music.sfx('build');
+    toast(`${item.label}を おいた！`);
+    refresh();
+  };
+
+  const removeFurniture = (): void => {
+    if (roomTile === null || roomSlot === null) return;
+    const slots = roomOf(state, here(), roomTile);
+    const id = slots[roomSlot];
+    if (!id) return;
+    const item = furnitureById(id);
+    slots[roomSlot] = null;
+    const back = Math.floor((item?.cost ?? 0) * BREAK_BACK);
+    state.coins += back;
+    persist();
+    music.sfx('move');
+    toast(`${item?.label ?? '家具'}を どけた。🪙${back} もどってきた`);
+    refresh();
+  };
+
   const refreshBuilds = (): void => {
     paletteEl.style.display = '';
     const tilesHere = tilesOf(state, here());
+
+    // おうちの 中。買える ものが そのまま ならぶので、「買う」と「置く」が 1つに なる。
+    if (view === 'room' && roomTile !== null) {
+      const slots = roomOf(state, here(), roomTile);
+      const key = `r|${here()}|${roomTile}|${roomSlot}|${slots.join(',')}`;
+      if (key === buildsKey) {
+        refreshAfford();
+        return;
+      }
+      buildsKey = key;
+      buildsEl.replaceChildren();
+
+      const row = document.createElement('div');
+      row.className = 'mc-row2';
+      row.style.gridColumn = '1 / -1';
+      const back = document.createElement('button');
+      back.className = 'mc-btn blue';
+      back.textContent = '← まちに もどる';
+      back.addEventListener('click', leaveRoom);
+      const side = document.createElement('button');
+      side.className = 'mc-btn gray';
+      if (roomSlot !== null && slots[roomSlot]) {
+        side.textContent = '🗑 どける';
+        side.addEventListener('click', removeFurniture);
+      } else {
+        const b = buildingById(tilesHere[roomTile] ?? '');
+        side.textContent = `🔨 こわす（🪙 ${Math.floor((b?.cost ?? 0) * BREAK_BACK)}）`;
+        side.addEventListener('click', () => {
+          selected = roomTile;
+          leaveRoom();
+          breakHere();
+        });
+      }
+      row.append(back, side);
+      buildsEl.appendChild(row);
+
+      for (const item of FURNITURE) {
+        const card = document.createElement('button');
+        card.className = 'mc-bcard';
+        card.dataset.cost = String(item.cost);
+        card.disabled = state.coins < item.cost;
+        const nm = document.createElement('span');
+        nm.className = 'nm';
+        nm.textContent = `${item.emoji}${item.label}`;
+        const cost = document.createElement('span');
+        cost.className = 'cost';
+        cost.textContent = `🪙 ${item.cost}`;
+        const gain = document.createElement('span');
+        gain.className = 'gain';
+        gain.textContent = `🪙+${item.coin}・${item.note}`;
+        card.append(nm, cost, gain);
+        card.addEventListener('click', () => placeFurniture(item.id));
+        buildsEl.appendChild(card);
+      }
+      return;
+    }
+
     const key = view === 'world'
-      ? `w|${here()}|${state.opened.join(',')}|${CITIES.map((c) => popOfCity(state, c.id)).join(',')}`
+      ? `w|${here()}|${state.opened.join(',')}|${[...pending.keys()].join(',')}`
+        + `|${CITIES.map((c) => popOfCity(state, c.id)).join(',')}`
       : `c|${here()}|${selected}|${selected === null ? '' : tilesHere[selected] ?? ''}`;
     if (key === buildsKey) {
       refreshAfford();
@@ -504,15 +632,20 @@ export const mountMachi: GameMount = (host, ctx) => {
         if (city.id === here()) card.classList.add('on');
         const nm = document.createElement('span');
         nm.className = 'nm';
-        nm.textContent = open ? city.name : `🔒 ${city.name}`;
+        const got = pending.get(city.id);
+        nm.textContent = open
+          ? `${got ? `${got.event.emoji}❗ ` : ''}${city.name}`
+          : `🔒 ${city.name}`;
         const sub = document.createElement('span');
         sub.className = 'cost';
         sub.textContent = city.country;
         const gain = document.createElement('span');
         gain.className = 'gain';
-        gain.textContent = open
-          ? `👥 ${popOfCity(state, city.id)}人`
-          : `せかいで ${city.needPop}人（あと ${Math.max(0, city.needPop - pop)}）`;
+        gain.textContent = !open
+          ? `せかいで ${city.needPop}人（あと ${Math.max(0, city.needPop - pop)}）`
+          : got
+            ? `${got.event.label} いそごう！`
+            : `👥 ${popOfCity(state, city.id)}人`;
         card.append(nm, sub, gain);
         card.addEventListener('click', () => {
           if (!open) {
@@ -530,7 +663,7 @@ export const mountMachi: GameMount = (host, ctx) => {
       const btn = document.createElement('button');
       btn.className = 'mc-btn gray';
       btn.style.gridColumn = '1 / -1';
-      btn.textContent = `🔨 ここを こわす（🪙 ${Math.floor((buildingById(tilesOf(state, here())[selected ?? 0] ?? '')?.cost ?? 0) * BREAK_BACK)} もどる）`;
+      btn.textContent = `🔨 工事を やめる（🪙 ${Math.floor(buildingById(tilesOf(state, here())[selected ?? 0] ?? '')?.cost ?? 0)} もどる）`;
       btn.addEventListener('click', breakHere);
       buildsEl.appendChild(btn);
       return;
@@ -561,17 +694,46 @@ export const mountMachi: GameMount = (host, ctx) => {
     refreshBuilds();
     refreshSound();
     worldBtn.classList.toggle('on', view === 'world');
+    // よその まちで 事件が 待って いたら、地図の ボタンに「！」を 出す。まちの
+    // 画面から でも 気づけるように。
+    worldBtn.textContent = pending.size > 0 ? '🗺 せかいちず ❗' : '🗺 せかいちず';
+    worldBtn.classList.toggle('ring', pending.size > 0);
+  };
+
+  /** おうちの 中を 見る。えらんだ しゅんかんに 開くので、ボタンを 1つ はさまない。 */
+  const openRoom = (tile: number): void => {
+    roomTile = tile;
+    roomSlot = null;
+    view = 'room';
+    selected = null;
+    music.sfx('move');
+    refresh();
+  };
+
+  const leaveRoom = (): void => {
+    roomTile = null;
+    roomSlot = null;
+    view = 'city';
+    refresh();
   };
 
   const enterCity = (id: string): void => {
     state.here = id;
     view = 'city';
+    roomTile = null;
+    roomSlot = null;
     selected = null;
     persist();
     const city = cityById(id);
     music.sfx('move');
     toast(`${city.name}（${city.country}）・ ${city.hello}`);
     refresh();
+    // そのまちで 事件が 待って いたら、ここから いっしょに たたかう。
+    const got = pending.get(id);
+    if (got) {
+      pending.delete(id);
+      openBattle(id, got.event);
+    }
   };
 
   // ── キャラ
@@ -847,6 +1009,8 @@ export const mountMachi: GameMount = (host, ctx) => {
 
   worldBtn.addEventListener('click', () => {
     view = view === 'world' ? 'city' : 'world';
+    roomTile = null;
+    roomSlot = null;
     selected = null;
     refresh();
   });
@@ -878,19 +1042,36 @@ export const mountMachi: GameMount = (host, ctx) => {
       enterCity(city.id);
       return;
     }
+    if (view === 'room') {
+      const slot = roomSlotAt(cw, ch, x, y);
+      roomSlot = slot === roomSlot ? null : slot;
+      refresh();
+      return;
+    }
     const at = tileAt(layoutOf(cw, ch), x, y);
+    // できあがった たてものを さわったら、その場で 中を 開く。「建てる」の ひょうは
+    // 出さない——すでに 建って いる ところに 建てる ことは ない。
+    if (at !== null) {
+      const id = tilesOf(state, here())[at];
+      if (id && !isWorking(state, here(), at)) {
+        openRoom(at);
+        return;
+      }
+    }
     selected = at === selected ? null : at;
     refresh();
   });
 
   // ── 事件
   //
-  // ときどき 事件が おきる。ただし「見ていない ところ」では おこさない——地図を
-  // 見ている あいだや、べつの 画面を 開けている あいだに 進むと、もどったら コインが
-  // 減っていた、という 形に なる。そのときは 少し 先に のばす。
+  // ときどき 事件が おきる。おきる 先は 見ている まちとは かぎらない。よその まちで
+  // おきた ときは、その場で 進めず「！」で しらせて 待つ——知らない うちに コインが
+  // 減って いるのは、何が おきたのか 分からない。
   const EVENT_FIRST_MS = 40000;
   const EVENT_MIN_MS = 45000;
   const EVENT_SPAN_MS = 45000;
+  /** よその まちの 事件が、その まちの 人たちだけで かたづくまでの 時間。 */
+  const AWAY_MS = 60000;
 
   const scheduleEvent = (first = false): void => {
     eventAt = Date.now() + (first ? EVENT_FIRST_MS : EVENT_MIN_MS + Math.random() * EVENT_SPAN_MS);
@@ -911,8 +1092,9 @@ export const mountMachi: GameMount = (host, ctx) => {
   };
 
   const finishEvent = (event: TownEvent, result: 'win' | 'lose' | 'run'): void => {
-    const cityId = here();
+    const cityId = alarmCity || here();
     alarm = null;
+    alarmCity = '';
     scheduleEvent();
 
     if (result === 'win') {
@@ -946,10 +1128,11 @@ export const mountMachi: GameMount = (host, ctx) => {
     refresh();
   };
 
-  const startEvent = (): void => {
-    const city = cityById(here());
-    const event = pickEvent(worldPop(state));
+  /** その まちで たたかう 画面を 出す。 */
+  const openBattle = (cityId: string, event: TownEvent): void => {
+    const city = cityById(cityId);
     alarm = event;
+    alarmCity = cityId;
     music.sfx('alarm');
     const battle = buildBattle({
       event,
@@ -960,6 +1143,77 @@ export const mountMachi: GameMount = (host, ctx) => {
     openModal(battle.node, battle.dispose);
   };
 
+  /** 事件が おきうる まち（ひらいて いて、たてものか 人が いる）。 */
+  const livableCities = (): string[] =>
+    state.opened.filter((id) => popOfCity(state, id) > 0 || residentsOf(people, id).length > 0);
+
+  /**
+   * よその まちの 事件を、その まちの 人たちだけで かたづける。
+   *
+   * 行かなかった ときの 終わり方。すんで いる 人と、その人たちの どうぐが つよければ
+   * かてる——どの まちにも キャラを すませて おく 意味が ここに 出る。
+   */
+  const resolveAway = (cityId: string, event: TownEvent): void => {
+    const name = cityById(cityId).name;
+    const power = powerOf(residentsOf(people, cityId), event.kind);
+    if (event.kind === 'good') {
+      state.coins += event.prize;
+      addLog(state, `${event.emoji} ${name}で ${event.label}（🪙+${event.prize}）`);
+      toast(`${name}で いいことが あった（🪙+${event.prize}）`);
+      persist();
+      refresh();
+      return;
+    }
+    if (power >= event.need) {
+      // 行かなかった ので、もらえる ぶんは 少なめ。
+      const prize = Math.floor(event.prize * 0.6);
+      state.coins += prize;
+      state.stats.won++;
+      addLog(state, `${event.emoji} ${name}の みんなが ${event.label} を やっつけた（🪙+${prize}）`);
+      music.sfx('win');
+      toast(`${name}の みんなが やっつけた！`);
+    } else {
+      state.stats.lost++;
+      const lost = Math.min(Math.floor(state.coins), Math.floor(event.damage * 0.6));
+      state.coins -= lost;
+      const broke = event.breaks ? breakOne(cityId) : null;
+      addLog(state, `${event.emoji} ${name}で ${event.label} を とめられなかった（🪙-${lost}`
+        + (broke ? `・${broke}が こわれた）` : '）'));
+      music.sfx('lose');
+      toast(`${name}は たいへんだった……`);
+    }
+    persist();
+    reportPop();
+    refresh();
+  };
+
+  const startEvent = (): void => {
+    const hereId = here();
+    const places = livableCities().filter((id) => !pending.has(id));
+    if (places.length === 0) return;
+
+    // 見ている まちで おこせるのは、ほかの 画面を 開けて いない ときだけ。
+    const canHere = places.includes(hereId) && view === 'city' && !modalOpen() && alarm === null;
+    const others = places.filter((id) => id !== hereId);
+    let pick: string;
+    if (canHere && (others.length === 0 || Math.random() < 0.5)) pick = hereId;
+    else if (others.length > 0) pick = others[Math.floor(Math.random() * others.length)];
+    else return;
+
+    const event = pickEvent(worldPop(state));
+    if (pick === hereId) {
+      openBattle(hereId, event);
+      return;
+    }
+    // よその まち。地図と ボタンに「！」を 出して 待つ。
+    pending.set(pick, { event, deadline: Date.now() + AWAY_MS });
+    addLog(state, `${event.emoji} ${cityById(pick).name}で ${event.label}`);
+    music.sfx('alarm');
+    toast(`${event.emoji} ${cityById(pick).name}で ${event.label} いって たすけよう！`);
+    persist();
+    refresh();
+  };
+
   // ── 1びょうごと。コインが はいり、ときどき 事件が おきる。
   const tick = (): void => {
     if (loaded) {
@@ -967,11 +1221,20 @@ export const mountMachi: GameMount = (host, ctx) => {
       // えらんで いる マスが 工事ちゅうなら、のこり びょうすうを 進める。
       if (selected !== null && isWorking(state, here(), selected)) refreshHint();
     }
+    if (loaded) {
+      // 待って いる 事件の 時間ぎれ。その まちの 人たちだけで かたづける。
+      for (const [cityId, got] of [...pending]) {
+        if (got.deadline > Date.now()) continue;
+        pending.delete(cityId);
+        resolveAway(cityId, got.event);
+      }
+    }
     if (loaded && Date.now() >= eventAt) {
-      const busy = alarm !== null || modalOpen() || view !== 'city';
-      const empty = popOfCity(state, here()) === 0 && residentsOf(people, here()).length === 0;
-      if (busy || empty) eventAt = Date.now() + 15000;
-      else startEvent();
+      if (livableCities().length === 0) eventAt = Date.now() + 15000;
+      else {
+        startEvent();
+        scheduleEvent();
+      }
     }
 
     const per10 = incomePer10s(state, people);
@@ -993,7 +1256,31 @@ export const mountMachi: GameMount = (host, ctx) => {
     if (view === 'world') {
       drawWorld(g, cw, ch, {
         cities: CITIES, opened: state.opened, here: here(), pop: worldPop(state), t,
+        alarms: [...pending.keys()],
       });
+    } else if (view === 'room' && roomTile !== null) {
+      const city = cityById(here());
+      const b = buildingById(tilesOf(state, city.id)[roomTile] ?? '');
+      if (!b) {
+        // 事件で こわれた。まちへ もどす。
+        leaveRoom();
+      } else {
+        const homes: number[] = [];
+        tilesOf(state, city.id).forEach((id, i) => {
+          if (id && !isWorking(state, city.id, i)) homes.push(i);
+        });
+        const inside = residentSpots(residentsOf(people, city.id), homes, t)
+          .filter((spot) => spot.mode === 'inside' && spot.tile === roomTile)
+          .map((spot) => spot.person);
+        drawRoom(g, cw, ch, cache, {
+          building: b,
+          cityName: city.name,
+          slots: roomOf(state, city.id, roomTile),
+          selected: roomSlot,
+          inside,
+          t,
+        });
+      }
     } else {
       const city = cityById(here());
       drawCity(g, cw, ch, cache, {

@@ -3,7 +3,7 @@
 // まちを 1つ 足すのは、CITIES に 1行と BUILDINGS に 名所3つ。index.ts も draw.ts も
 // 変えなくていい形にしてある。needPop の順に ひらくので、行の順も その順に ならべる。
 
-import type { Building, City } from './types';
+import type { Building, City, Furniture } from './types';
 
 /**
  * ごばんの 大きさ。
@@ -119,6 +119,8 @@ export const BUILDINGS: readonly Building[] = [
   { id: 'shop', label: 'おみせ', cost: 80, pop: 1, coin: 12, shape: 'box', body: '#fbcfe8', roof: '#db2777', mark: '🛒', note: 'コインが よく はいる' },
   { id: 'school', label: 'がっこう', cost: 150, pop: 9, coin: 8, shape: 'box', body: '#e0e7ff', roof: '#4338ca', mark: '🏫', note: '9人 すめる' },
   { id: 'apart', label: 'アパート', cost: 240, pop: 16, coin: 10, shape: 'tower', body: '#fef3c7', roof: '#b45309', note: '16人 すめる' },
+  // おまつりは どの まちにも ある。名所と ちがって まちを えらばない。
+  { id: 'festival', label: 'おまつり かいじょう', cost: 200, pop: 4, coin: 9, shape: 'tent', body: '#f9a8d4', roof: '#be185d', mark: '🎪', note: 'どの まちにも 建てられる' },
 
   // ── とうきょう
   { id: 'tokyotower', label: 'とうきょうタワー', cost: 420, pop: 18, coin: 20, shape: 'tower', body: '#f87171', roof: '#b91c1c', mark: '🗼', city: 'tokyo', note: 'まちの めじるし' },
@@ -172,6 +174,33 @@ export const buildingById = (id: string): Building | null =>
 /** そのまちで 建てられる もの（きょうつう → そのまちの 名所）。 */
 export const buildingsFor = (cityId: string): readonly Building[] =>
   BUILDINGS.filter((b) => b.city === undefined || b.city === cityId);
+
+/** おうちの 中の 置き場の かず（よこ4 × たて2）。 */
+export const ROOM_SLOTS = 8;
+
+/**
+ * 家具。
+ *
+ * かざりだけに すると、置いても 置かなくても 同じに なる。ひとつ ごとに コインが
+ * 少し ふえる ように して、「この おうちを よく した」が 数でも のこるように した。
+ */
+export const FURNITURE: readonly Furniture[] = [
+  { id: 'table', label: 'テーブル', emoji: '🪑', cost: 40, coin: 1, note: 'みんなで かこむ' },
+  { id: 'lamp', label: 'ランプ', emoji: '🪔', cost: 45, coin: 1, note: 'よるも あかるい' },
+  { id: 'rug', label: 'カーペット', emoji: '🧶', cost: 55, coin: 1, note: 'ふかふか' },
+  { id: 'bed', label: 'ベッド', emoji: '🛏️', cost: 60, coin: 2, note: 'よく ねむれる' },
+  { id: 'cake', label: 'ケーキ', emoji: '🍰', cost: 70, coin: 2, note: 'おやつの じかん' },
+  { id: 'books', label: 'ほんだな', emoji: '📚', cost: 80, coin: 2, note: '本が よめる' },
+  { id: 'plant', label: 'かんよう しょくぶつ', emoji: '🪴', cost: 90, coin: 2, note: 'みどりが ふえる' },
+  { id: 'tv', label: 'テレビ', emoji: '📺', cost: 120, coin: 3, note: 'みんなで 見る' },
+  { id: 'fish', label: 'きんぎょばち', emoji: '🐠', cost: 140, coin: 3, note: 'ゆらゆら' },
+  { id: 'game', label: 'ゲームき', emoji: '🎮', cost: 180, coin: 4, note: 'あそべる' },
+  { id: 'cat', label: 'ねこ', emoji: '🐈', cost: 220, coin: 4, note: 'ごろごろ する' },
+  { id: 'piano', label: 'ピアノ', emoji: '🎹', cost: 280, coin: 5, note: 'おんがくが 鳴る' },
+];
+
+export const furnitureById = (id: string): Furniture | null =>
+  FURNITURE.find((f) => f.id === id) ?? null;
 
 /** キャラの 名前の もと。思いつかない ときに ひとつ もらう。 */
 export const NAME_SEEDS: readonly string[] = [

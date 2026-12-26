@@ -8,7 +8,8 @@
 // ここは 形の 面倒だけ 見る。欄が 1つ 欠けただけで 開けなくなる 形には しない。
 
 import {
-  BUILDINGS, CITIES, DOT, PEOPLE_MAX, RESIDENT_BONUS, START_COINS, TILES, buildingById, workMs,
+  BUILDINGS, CITIES, DOT, PEOPLE_MAX, RESIDENT_BONUS, ROOM_SLOTS, START_COINS, TILES,
+  buildingById, furnitureById, workMs,
 } from './data';
 import type { MachiState, PeopleSave, Person } from './types';
 
@@ -22,6 +23,7 @@ export const newState = (): MachiState => ({
   opened: [CITIES[0].id],
   weapons: {},
   works: {},
+  rooms: {},
   music: true,
   log: [],
   stats: { built: 0, drawn: 0, maxPop: 0, won: 0, lost: 0 },
@@ -72,6 +74,28 @@ export const tilesOf = (state: MachiState, cityId: string): (string | null)[] =>
   return made;
 };
 
+/** おうちの 中。まだ 無ければ つくる。 */
+export const roomOf = (state: MachiState, cityId: string, tile: number): (string | null)[] => {
+  const key = workKey(cityId, tile);
+  const got = state.rooms[key];
+  if (got) return got;
+  const made = new Array<string | null>(ROOM_SLOTS).fill(null);
+  state.rooms[key] = made;
+  return made;
+};
+
+/** そのまちの 家具が 生む コイン（10びょうあたり）。 */
+export const furnitureCoin = (state: MachiState, cityId: string): number => {
+  let sum = 0;
+  for (const [key, slots] of Object.entries(state.rooms)) {
+    if (!key.startsWith(`${cityId}:`)) continue;
+    for (const id of slots) {
+      if (id) sum += furnitureById(id)?.coin ?? 0;
+    }
+  }
+  return sum;
+};
+
 /** そのまちの じんこう（建てた ものに すめる 人の かず）。 */
 export const popOfCity = (state: MachiState, cityId: string): number => {
   let sum = 0;
@@ -106,6 +130,7 @@ export const incomePer10s = (state: MachiState, people: readonly Person[]): numb
     tilesOf(state, city.id).forEach((id, tile) => {
       if (id && !isWorking(state, city.id, tile)) base += buildingById(id)?.coin ?? 0;
     });
+    base += furnitureCoin(state, city.id);
     if (base === 0) continue;
     sum += base * (1 + RESIDENT_BONUS * residentsOf(people, city.id).length);
   }
@@ -171,6 +196,22 @@ export const deserialize = (raw: string): MachiState | null => {
       works[key] = Math.min(end, now + workMs(buildingById(id)?.cost ?? 0));
     }
     state.works = works;
+
+    // おうちの 中。たてものが 無く なった ところの ぶんは 捨てる。
+    const rooms: Record<string, (string | null)[]> = {};
+    for (const [key, slots] of Object.entries(got.rooms ?? {})) {
+      if (!Array.isArray(slots)) continue;
+      const [cityId, tileText] = key.split(':');
+      const tile = Number(tileText);
+      if (!tiles[cityId]?.[tile]) continue;
+      const box = new Array<string | null>(ROOM_SLOTS).fill(null);
+      for (let i = 0; i < Math.min(ROOM_SLOTS, slots.length); i++) {
+        const id = slots[i];
+        if (typeof id === 'string' && furnitureById(id)) box[i] = id;
+      }
+      rooms[key] = box;
+    }
+    state.rooms = rooms;
     if (typeof state.music !== 'boolean') state.music = true;
     if (!Array.isArray(state.log)) state.log = [];
     state.log = state.log
