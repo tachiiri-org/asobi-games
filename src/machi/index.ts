@@ -1003,6 +1003,8 @@ export const mountMachi: GameMount = (host, ctx) => {
         selected,
         t,
         progress: (tile) => workProgress(state, city.id, tile),
+        leftSec: (tile) => Math.max(0, Math.ceil(
+          ((state.works[workKey(city.id, tile)] ?? 0) - Date.now()) / 1000)),
         alarm: alarm ? alarm.emoji : null,
       });
     }

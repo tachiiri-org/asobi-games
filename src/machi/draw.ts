@@ -284,7 +284,7 @@ export const drawBuilding = (
  */
 export const drawWork = (
   g: CanvasRenderingContext2D, b: Building,
-  cx: number, baseY: number, w: number, prog: number, t: number,
+  cx: number, baseY: number, w: number, prog: number, t: number, leftSec = 0,
 ): void => {
   const top = w * 2.4;
 
@@ -338,6 +338,28 @@ export const drawWork = (
   g.strokeStyle = 'rgba(0,0,0,.5)';
   g.lineWidth = 1;
   g.strokeRect(cx - barW / 2, barY, barW, w * 0.18);
+
+  // あと なんびょうか。ごばんを さわらなくても 分かるように、ものさしの すぐ 上に。
+  if (leftSec > 0 && w > 26) {
+    g.font = `bold ${Math.round(w * 0.3)}px 'Hiragino Maru Gothic ProN',system-ui,sans-serif`;
+    g.textAlign = 'center';
+    g.lineWidth = 3;
+    g.strokeStyle = 'rgba(0,0,0,.6)';
+    g.strokeText(`${leftSec}`, cx, barY - w * 0.08);
+    g.fillStyle = '#fff';
+    g.fillText(`${leftSec}`, cx, barY - w * 0.08);
+  }
+
+  // 足もとの ほこり。ふわっと ふくらんで 消える。
+  for (let i = 0; i < 3; i++) {
+    const phase = (t * 0.9 + i * 0.33) % 1;
+    g.globalAlpha = (1 - phase) * 0.45;
+    g.fillStyle = '#fef3c7';
+    g.beginPath();
+    g.arc(cx + (i - 1) * w * 0.42, baseY - phase * w * 0.3, w * (0.08 + phase * 0.12), 0, Math.PI * 2);
+    g.fill();
+  }
+  g.globalAlpha = 1;
   g.restore();
 
   g.font = `${Math.round(w * 0.42)}px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
@@ -354,6 +376,8 @@ export type CityView = {
   readonly selected: number | null;
   /** そのマスの 工事の すすみ ぐあい（0〜1）。1 なら できあがり。 */
   readonly progress?: (tile: number) => number;
+  /** そのマスの 工事の のこり びょうすう。 */
+  readonly leftSec?: (tile: number) => number;
   /** うごきの もと（びょう）。歩く いちと ゆれに つかう。 */
   readonly t: number;
   /** 事件の しるし。出ている あいだ、まちの 上に 大きく 出す。 */
@@ -423,7 +447,10 @@ export const drawCity = (
       const baseY = lay.gridTop + (r + 1) * lay.tileH;
       const bw = lay.tileW * (0.62 + r * 0.06);
       const prog = view.progress ? view.progress(r * COLS + c) : 1;
-      if (prog < 1) drawWork(g, b, cx, baseY, bw, prog, view.t);
+      if (prog < 1) {
+        const left = view.leftSec ? view.leftSec(r * COLS + c) : 0;
+        drawWork(g, b, cx, baseY, bw, prog, view.t, left);
+      }
       else drawBuilding(g, b, cx, baseY, bw);
     }
   }
