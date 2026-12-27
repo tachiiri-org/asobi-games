@@ -106,11 +106,15 @@ export type Weapon = {
   readonly note: string;
 };
 
+/** 家具の なかま分け。数が ふえたので、たなを 分けて えらびやすく する。 */
+export type FurnitureCat = 'house' | 'fun' | 'food' | 'pet' | 'deco';
+
 /** おうちの 中に 置く もの。 */
 export type Furniture = {
   readonly id: string;
   readonly label: string;
   readonly emoji: string;
+  readonly cat: FurnitureCat;
   readonly cost: number;
   /** 10びょうに はいる コイン。かざりだけで 終わらせない。 */
   readonly coin: number;
@@ -155,6 +159,13 @@ export type MachiState = {
    * たてものを こわすと その ぶんは 消す。置ける 数は きまって いる（ROOM_SLOTS）。
    */
   rooms: Record<string, (string | null)[]>;
+  /**
+   * 買った けれど、まだ どこにも 置いて いない もの。家具の id → かず。
+   *
+   * 買う ところ（おみせ）と 置く ところ（おうち）を 分けた ので、その あいだに
+   * ものを 置いておく ところが いる。
+   */
+  stock: Record<string, number>;
   /** BGMを 鳴らすか。端末では なく その子の 持ちものなので、保存に のこす。 */
   music: boolean;
   /** さいきんの できごと。新しいものが さき。30件まで。 */

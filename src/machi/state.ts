@@ -24,6 +24,7 @@ export const newState = (): MachiState => ({
   weapons: {},
   works: {},
   rooms: {},
+  stock: {},
   music: true,
   log: [],
   stats: { built: 0, drawn: 0, maxPop: 0, won: 0, lost: 0 },
@@ -212,6 +213,15 @@ export const deserialize = (raw: string): MachiState | null => {
       rooms[key] = box;
     }
     state.rooms = rooms;
+
+    // もちもの。知らない もの・おかしな かずは 捨てる。
+    const stock: Record<string, number> = {};
+    for (const [id, n] of Object.entries(got.stock ?? {})) {
+      if (!furnitureById(id) || typeof n !== 'number' || !Number.isFinite(n)) continue;
+      const count = Math.max(0, Math.floor(n));
+      if (count > 0) stock[id] = count;
+    }
+    state.stock = stock;
     if (typeof state.music !== 'boolean') state.music = true;
     if (!Array.isArray(state.log)) state.log = [];
     state.log = state.log

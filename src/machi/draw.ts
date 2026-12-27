@@ -7,8 +7,8 @@
 // キャラは 自分で かいた 16×16 の 点。毎コマ 256の 点を 置き直すと おもいので、
 // 1人ぶんを 小さな canvas に 焼いて おいて、それを 貼る。
 
-import { COLS, DOT, LAND, PALETTE, ROWS, buildingById, furnitureById } from './data';
-import type { Building, City, Person } from './types';
+import { COLS, DOT, LAND, PALETTE, ROOM_SLOTS, ROWS, buildingById, furnitureById } from './data';
+import type { Building, City, Furniture, Person } from './types';
 
 export type Layout = {
   readonly skyH: number;
@@ -527,15 +527,17 @@ export const drawCity = (
     const i = spot.index;
     const lane = i % 2;
     const speed = 16 + (i % 5) * 5;
-    const dir = lane === 0 ? 1 : -1;
-    const span = w + size * 2;
-    const raw = (view.t * speed + i * 97) % span;
-    const roadX = dir === 1 ? raw - size : w + size - raw;
+    // はしまで 行ったら むきを かえて もどる。はしで 消えて 反対から 出てくる
+    // 作りだと、「いなく なった」と 見える。いつでも まちの 中に いる ように する。
+    const range = Math.max(40, w - size);
+    const cycle = (view.t * speed + i * 97) % (range * 2);
+    const goingRight = cycle < range;
+    const roadX = (goingRight ? cycle : range * 2 - cycle) + size / 2;
     const roadY = lay.streetTop + roadH * (lane === 0 ? 0.46 : 0.96) - 2;
     const bob = Math.abs(Math.sin((view.t * speed) / 9 + i)) * 3;
 
     if (spot.mode === 'road') {
-      drawPerson(g, cache, spot.person, roadX, roadY - bob, size, dir === -1);
+      drawPerson(g, cache, spot.person, roadX, roadY - bob, size, !goingRight);
       continue;
     }
 
@@ -571,7 +573,7 @@ export const drawCity = (
       roadX + (doorX - roadX) * f,
       roadY + (doorY - roadY) * f - bob * (1 - f),
       size * (1 - f * 0.45),
-      dir === -1,
+      !goingRight,
     );
   }
 
@@ -605,17 +607,17 @@ export const drawCity = (
 
 // ── おうちの なか ───────────────────────────────────────────────────
 
-/** へやの 置き場の ならび（よこ4 × たて2）。絵と、さわった ところの 両方で つかう。 */
+/** へやの 置き場の ならび（よこ4 × たて3）。絵と、さわった ところの 両方で つかう。 */
 const roomBox = (w: number, h: number): {
   pad: number; floorTop: number; slotW: number; slotH: number;
 } => {
-  const pad = Math.round(w * 0.04);
-  const floorTop = Math.round(h * 0.52);
+  const pad = Math.round(w * 0.035);
+  const floorTop = Math.round(h * 0.44);
   return {
     pad,
     floorTop,
     slotW: (w - pad * 2) / 4,
-    slotH: (h - floorTop - pad * 2) / 2,
+    slotH: (h - floorTop - pad * 2) / 3,
   };
 };
 
@@ -624,7 +626,7 @@ export const roomSlotAt = (w: number, h: number, x: number, y: number): number |
   const box = roomBox(w, h);
   const col = Math.floor((x - box.pad) / box.slotW);
   const row = Math.floor((y - box.floorTop - box.pad) / box.slotH);
-  if (col < 0 || col > 3 || row < 0 || row > 1) return null;
+  if (col < 0 || col > 3 || row < 0 || row > 2) return null;
   return row * 4 + col;
 };
 
@@ -636,6 +638,8 @@ export type RoomView = {
   /** いま 中に いる 人。 */
   readonly inside: readonly Person[];
   readonly t: number;
+  /** おみせの とき、たなに ならぶ 売りもの。おうちの ときは 無い。 */
+  readonly shopItems?: readonly Furniture[];
 };
 
 /** おうちの 中。かべと ゆかと、置き場の ごばん。 */
@@ -699,13 +703,41 @@ export const drawRoom = (
   });
   if (view.inside.length === 0) {
     g.font = `bold ${Math.round(Math.min(15, w * 0.034))}px 'Hiragino Maru Gothic ProN',system-ui,sans-serif`;
-    g.textAlign = 'left';
+    g.textAlign = 'center';
     g.fillStyle = 'rgba(120,53,15,.75)';
-    g.fillText('いまは だれも いない', w * 0.08, box.floorTop * 0.78);
+    g.fillText('いまは だれも いない', w * 0.42, box.floorTop * 0.95);
+  }
+
+  // おみせの ときは、置き場では なく たなを 描く。ここでは 置かず、買うだけ。
+  if (view.shopItems) {
+    view.shopItems.slice(0, ROOM_SLOTS).forEach((item, i) => {
+      const col = i % 4;
+      const row = Math.floor(i / 4);
+      const x = box.pad + col * box.slotW;
+      const y = box.floorTop + box.pad + row * box.slotH;
+      g.fillStyle = '#92400e';
+      g.fillRect(x + 4, y + box.slotH * 0.78, box.slotW - 8, Math.max(3, box.slotH * 0.07));
+      g.font = `${Math.round(Math.min(box.slotW, box.slotH) * 0.5)}px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(item.emoji, x + box.slotW / 2, y + box.slotH * 0.42);
+      g.textBaseline = 'alphabetic';
+      g.font = `bold ${Math.round(Math.min(13, box.slotW * 0.22))}px 'Hiragino Maru Gothic ProN',system-ui,sans-serif`;
+      g.fillStyle = '#78350f';
+      g.fillText(`🪙${item.cost}`, x + box.slotW / 2, y + box.slotH * 0.97);
+    });
+    g.font = `bold ${Math.round(Math.min(16, w * 0.036))}px 'Hiragino Maru Gothic ProN',system-ui,sans-serif`;
+    g.textAlign = 'left';
+    g.lineWidth = 3;
+    g.strokeStyle = 'rgba(255,255,255,.85)';
+    g.strokeText(`${view.cityName}の ${view.building.label}`, 10, 22);
+    g.fillStyle = '#78350f';
+    g.fillText(`${view.cityName}の ${view.building.label}`, 10, 22);
+    return;
   }
 
   // 置き場。空いて いる ところは 点せん、置いて ある ものは 絵文字。
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < ROOM_SLOTS; i++) {
     const col = i % 4;
     const row = Math.floor(i / 4);
     const x = box.pad + col * box.slotW;

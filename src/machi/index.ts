@@ -12,8 +12,8 @@
 
 import type { GameMount } from '../types';
 import {
-  BREAK_BACK, CITIES, FURNITURE, PEOPLE_MAX, buildingById, buildingsFor, cityById, furnitureById,
-  workMs,
+  BREAK_BACK, CITIES, FURNITURE, FURNITURE_CATS, PEOPLE_MAX, buildingById, buildingsFor, cityById,
+  furnitureById, shopSells, workMs,
 } from './data';
 import {
   cityAt, createSpriteCache, drawCity, drawRoom, drawWorld, layoutOf, residentSpots, roomSlotAt,
@@ -64,6 +64,12 @@ const CSS = `
 .mc-btn[disabled]{opacity:.45;cursor:default}
 .mc-hint{font-size:.74rem;color:#6b7280;margin:0 0 8px;line-height:1.5;min-height:2.2em}
 .mc-builds{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.mc-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 4px}
+.mc-tab{background:#e7e5e4;color:#78350f;border:0;border-bottom:3px solid #a8a29e;
+  border-radius:.6rem;padding:.3rem .5rem;font-size:.68rem;font-weight:700;font-family:inherit;
+  cursor:pointer;flex:1 1 auto}
+.mc-tab.on{background:#f59e0b;color:#fff;border-bottom-color:#b45309;
+  text-shadow:1px 1px 2px rgba(0,0,0,.3)}
 .mc-bcard{background:#fff;border:3px solid #78350f;border-radius:12px;padding:5px 3px;
   cursor:pointer;text-align:center;font-family:inherit;transition:all .1s}
 .mc-bcard:active{transform:translateY(2px)}
@@ -215,6 +221,8 @@ export const mountMachi: GameMount = (host, ctx) => {
   /** 中を 見て いる おうちの マスと、えらんで いる 置き場。 */
   let roomTile: number | null = null;
   let roomSlot: number | null = null;
+  /** 家具の たな。50しゅるい あるので、なかま分けして 出す。 */
+  let roomCat: string = FURNITURE_CATS[0].id;
   let coinAcc = 0;
   let startedAt = Date.now();
   let loaded = false;
@@ -350,8 +358,13 @@ export const mountMachi: GameMount = (host, ctx) => {
 
   const refreshHint = (): void => {
     if (view === 'room') {
+      const sells = roomTile === null ? null : shopSells(tilesOf(state, here())[roomTile]);
+      if (sells) {
+        hintEl.textContent = 'ほしい ものを えらんで 買おう。買った ものは おうちで 置けるよ。';
+        return;
+      }
       hintEl.textContent = roomSlot === null
-        ? 'ゆかの 四かくを タップして、下から 家具を えらぼう。'
+        ? 'ゆかの 四かくを タップして、下から 置く ものを えらぼう。'
         : 'この ばしょに 置く ものを、下から えらんでね。';
       return;
     }
@@ -505,11 +518,40 @@ export const mountMachi: GameMount = (host, ctx) => {
     }
   };
 
-  /** 家具を 置く・どける。 */
+  /** そのまちに ある おみせの マス（できあがって いる ものだけ）。 */
+  const findShop = (cityId: string, buildingId: string): number | null => {
+    const tiles = tilesOf(state, cityId);
+    for (let i = 0; i < tiles.length; i++) {
+      if (tiles[i] === buildingId && !isWorking(state, cityId, i)) return i;
+    }
+    return null;
+  };
+
+  /** もちものの かず。 */
+  const stockOf = (id: string): number => state.stock[id] ?? 0;
+
+  /** おみせで 買う。買った ものは もちものに 入り、おうちで 置ける。 */
+  const buyFurniture = (id: string): void => {
+    const item = furnitureById(id);
+    if (!item) return;
+    if (state.coins < item.cost) {
+      toast(`コインが たりない（あと 🪙${item.cost - Math.floor(state.coins)}）`);
+      return;
+    }
+    state.coins -= item.cost;
+    state.stock[id] = stockOf(id) + 1;
+    addLog(state, `${item.emoji} ${item.label}を かった`);
+    persist();
+    music.sfx('coin');
+    toast(`${item.label}を かった！ おうちで おけるよ`);
+    refresh();
+  };
+
+  /** おうちに 置く。お金では なく もちものから 出す。 */
   const placeFurniture = (id: string): void => {
     if (roomTile === null) return;
     if (roomSlot === null) {
-      toast('まず 置き場を タップして えらんでね');
+      toast('まず ゆかの 四かくを タップして えらんでね');
       return;
     }
     const slots = roomOf(state, here(), roomTile);
@@ -519,19 +561,20 @@ export const mountMachi: GameMount = (host, ctx) => {
     }
     const item = furnitureById(id);
     if (!item) return;
-    if (state.coins < item.cost) {
-      toast(`コインが たりない（あと 🪙${item.cost - Math.floor(state.coins)}）`);
+    if (stockOf(id) <= 0) {
+      toast(item.cat === 'food' ? 'コンビニで 買ってこよう' : 'かぐやで 買ってこよう');
       return;
     }
-    state.coins -= item.cost;
+    state.stock[id] = stockOf(id) - 1;
+    if (state.stock[id] <= 0) delete state.stock[id];
     slots[roomSlot] = item.id;
-    addLog(state, `${item.emoji} ${cityById(here()).name}の おうちに ${item.label}を おいた`);
     persist();
     music.sfx('build');
     toast(`${item.label}を おいた！`);
     refresh();
   };
 
+  /** どけた ものは もちものに もどる。すてる わけでは ないので、お金は 動かさない。 */
   const removeFurniture = (): void => {
     if (roomTile === null || roomSlot === null) return;
     const slots = roomOf(state, here(), roomTile);
@@ -539,11 +582,10 @@ export const mountMachi: GameMount = (host, ctx) => {
     if (!id) return;
     const item = furnitureById(id);
     slots[roomSlot] = null;
-    const back = Math.floor((item?.cost ?? 0) * BREAK_BACK);
-    state.coins += back;
+    state.stock[id] = stockOf(id) + 1;
     persist();
     music.sfx('move');
-    toast(`${item?.label ?? '家具'}を どけた。🪙${back} もどってきた`);
+    toast(`${item?.label ?? '家具'}を もちものに もどした`);
     refresh();
   };
 
@@ -551,10 +593,18 @@ export const mountMachi: GameMount = (host, ctx) => {
     paletteEl.style.display = '';
     const tilesHere = tilesOf(state, here());
 
-    // おうちの 中。買える ものが そのまま ならぶので、「買う」と「置く」が 1つに なる。
+    // おうちの 中（または おみせの 中）。
+    //
+    // おみせでは 買うだけ、おうちでは 置くだけ。分けたのは、買う ところを 自分で
+    // 建てる 楽しみが あるから。買った ものは もちものに 入って、どの まちの
+    // どの おうちにも 置ける。
     if (view === 'room' && roomTile !== null) {
       const slots = roomOf(state, here(), roomTile);
-      const key = `r|${here()}|${roomTile}|${roomSlot}|${slots.join(',')}`;
+      const sells = shopSells(tilesHere[roomTile]);
+      const cats = sells ?? FURNITURE_CATS.map((c) => c.id);
+      if (!cats.includes(roomCat as never)) roomCat = cats[0];
+      const stockSig = Object.entries(state.stock).map(([k, v]) => `${k}${v}`).join(',');
+      const key = `r|${here()}|${roomTile}|${roomSlot}|${roomCat}|${slots.join(',')}|${stockSig}`;
       if (key === buildsKey) {
         refreshAfford();
         return;
@@ -571,7 +621,7 @@ export const mountMachi: GameMount = (host, ctx) => {
       back.addEventListener('click', leaveRoom);
       const side = document.createElement('button');
       side.className = 'mc-btn gray';
-      if (roomSlot !== null && slots[roomSlot]) {
+      if (!sells && roomSlot !== null && slots[roomSlot]) {
         side.textContent = '🗑 どける';
         side.addEventListener('click', removeFurniture);
       } else {
@@ -586,22 +636,75 @@ export const mountMachi: GameMount = (host, ctx) => {
       row.append(back, side);
       buildsEl.appendChild(row);
 
-      for (const item of FURNITURE) {
+      // おうちで、まだ 何も 持って いない とき。どこで 買うのかを 出す。
+      if (!sells && Object.keys(state.stock).length === 0) {
+        const note = document.createElement('div');
+        note.className = 'mc-bcard';
+        note.style.gridColumn = '1 / -1';
+        note.textContent = '🛋 かぐや・🏪 コンビニを 建てて、家具や たべものを 買ってこよう';
+        buildsEl.appendChild(note);
+      }
+
+      // おうちから おみせへ の 近道。
+      if (!sells) {
+        const jump = document.createElement('div');
+        jump.className = 'mc-row2';
+        jump.style.gridColumn = '1 / -1';
+        let any = false;
+        for (const [id, label] of [['furnishop', '🛋 かぐやへ'], ['konbini', '🏪 コンビニへ']] as const) {
+          const at = findShop(here(), id);
+          if (at === null) continue;
+          any = true;
+          const go = document.createElement('button');
+          go.className = 'mc-btn green';
+          go.textContent = label;
+          go.addEventListener('click', () => openRoom(at));
+          jump.appendChild(go);
+        }
+        if (any) buildsEl.appendChild(jump);
+      }
+
+      // たなの えらび。50しゅるい あるので なかま分けして 出す。
+      if (cats.length > 1) {
+        const tabs = document.createElement('div');
+        tabs.className = 'mc-tabs';
+        tabs.style.gridColumn = '1 / -1';
+        for (const cat of FURNITURE_CATS.filter((c) => cats.includes(c.id))) {
+          const tab = document.createElement('button');
+          tab.className = roomCat === cat.id ? 'mc-tab on' : 'mc-tab';
+          tab.textContent = cat.label;
+          tab.addEventListener('click', () => {
+            roomCat = cat.id;
+            refresh();
+          });
+          tabs.appendChild(tab);
+        }
+        buildsEl.appendChild(tabs);
+      }
+
+      for (const item of FURNITURE.filter((f) => f.cat === roomCat)) {
+        const have = stockOf(item.id);
         const card = document.createElement('button');
         card.className = 'mc-bcard';
-        card.dataset.cost = String(item.cost);
-        card.disabled = state.coins < item.cost;
+        if (sells) {
+          card.dataset.cost = String(item.cost);
+          card.disabled = state.coins < item.cost;
+        } else {
+          card.disabled = have <= 0;
+        }
         const nm = document.createElement('span');
         nm.className = 'nm';
         nm.textContent = `${item.emoji}${item.label}`;
         const cost = document.createElement('span');
         cost.className = 'cost';
-        cost.textContent = `🪙 ${item.cost}`;
+        cost.textContent = sells ? `🪙 ${item.cost}` : have > 0 ? `もっている ${have}` : '🪙 かってこよう';
         const gain = document.createElement('span');
         gain.className = 'gain';
-        gain.textContent = `🪙+${item.coin}・${item.note}`;
+        gain.textContent = sells && have > 0
+          ? `もっている ${have}・🪙+${item.coin}`
+          : `🪙+${item.coin}・${item.note}`;
         card.append(nm, cost, gain);
-        card.addEventListener('click', () => placeFurniture(item.id));
+        card.addEventListener('click', () => (sells ? buyFurniture(item.id) : placeFurniture(item.id)));
         buildsEl.appendChild(card);
       }
       return;
@@ -1043,6 +1146,8 @@ export const mountMachi: GameMount = (host, ctx) => {
       return;
     }
     if (view === 'room') {
+      // おみせの たなは さわっても えらべない（買うのは 下の ボタンから）。
+      if (roomTile !== null && shopSells(tilesOf(state, here())[roomTile])) return;
       const slot = roomSlotAt(cw, ch, x, y);
       roomSlot = slot === roomSlot ? null : slot;
       refresh();
@@ -1272,6 +1377,7 @@ export const mountMachi: GameMount = (host, ctx) => {
         const inside = residentSpots(residentsOf(people, city.id), homes, t)
           .filter((spot) => spot.mode === 'inside' && spot.tile === roomTile)
           .map((spot) => spot.person);
+        const sells = shopSells(tilesOf(state, city.id)[roomTile]);
         drawRoom(g, cw, ch, cache, {
           building: b,
           cityName: city.name,
@@ -1279,6 +1385,7 @@ export const mountMachi: GameMount = (host, ctx) => {
           selected: roomSlot,
           inside,
           t,
+          shopItems: sells ? FURNITURE.filter((f) => f.cat === roomCat) : undefined,
         });
       }
     } else {

@@ -3,7 +3,7 @@
 // まちを 1つ 足すのは、CITIES に 1行と BUILDINGS に 名所3つ。index.ts も draw.ts も
 // 変えなくていい形にしてある。needPop の順に ひらくので、行の順も その順に ならべる。
 
-import type { Building, City, Furniture } from './types';
+import type { Building, City, Furniture, FurnitureCat } from './types';
 
 /**
  * ごばんの 大きさ。
@@ -119,6 +119,9 @@ export const BUILDINGS: readonly Building[] = [
   { id: 'shop', label: 'おみせ', cost: 80, pop: 1, coin: 12, shape: 'box', body: '#fbcfe8', roof: '#db2777', mark: '🛒', note: 'コインが よく はいる' },
   { id: 'school', label: 'がっこう', cost: 150, pop: 9, coin: 8, shape: 'box', body: '#e0e7ff', roof: '#4338ca', mark: '🏫', note: '9人 すめる' },
   { id: 'apart', label: 'アパート', cost: 240, pop: 16, coin: 10, shape: 'tower', body: '#fef3c7', roof: '#b45309', note: '16人 すめる' },
+  // おみせの たぐい。どの まちにも 建てられる。ここで 買った ものを、おうちに 置く。
+  { id: 'furnishop', label: 'かぐや', cost: 140, pop: 2, coin: 6, shape: 'box', body: '#ddd6fe', roof: '#6d28d9', mark: '🛋️', note: '家具を 買える おみせ' },
+  { id: 'konbini', label: 'コンビニ', cost: 110, pop: 2, coin: 7, shape: 'box', body: '#dbeafe', roof: '#0284c7', mark: '🏪', note: 'たべものを 買える おみせ' },
   // おまつりは どの まちにも ある。名所と ちがって まちを えらばない。
   { id: 'festival', label: 'おまつり かいじょう', cost: 200, pop: 4, coin: 9, shape: 'tent', body: '#f9a8d4', roof: '#be185d', mark: '🎪', note: 'どの まちにも 建てられる' },
 
@@ -175,32 +178,106 @@ export const buildingById = (id: string): Building | null =>
 export const buildingsFor = (cityId: string): readonly Building[] =>
   BUILDINGS.filter((b) => b.city === undefined || b.city === cityId);
 
-/** おうちの 中の 置き場の かず（よこ4 × たて2）。 */
-export const ROOM_SLOTS = 8;
+/** おうちの 中の 置き場の かず（よこ4 × たて3）。 */
+export const ROOM_SLOTS = 12;
+
+/** 家具の たな。多いので なかま分けして 出す。 */
+export const FURNITURE_CATS: readonly { id: FurnitureCat; label: string }[] = [
+  { id: 'house', label: '🛋 いえの もの' },
+  { id: 'fun', label: '🎮 あそぶ もの' },
+  { id: 'food', label: '🍰 たべもの' },
+  { id: 'pet', label: '🐾 いきもの' },
+  { id: 'deco', label: '🌸 かざり' },
+];
 
 /**
  * 家具。
  *
  * かざりだけに すると、置いても 置かなくても 同じに なる。ひとつ ごとに コインが
  * 少し ふえる ように して、「この おうちを よく した」が 数でも のこるように した。
+ *
+ * ねだんと コインは ゆるく つり合わせて ある（だいたい ねだんの 25分の1）。高い
+ * ものほど よく もうかるが、安い ものを たくさん 置いても そんは しない。
  */
 export const FURNITURE: readonly Furniture[] = [
-  { id: 'table', label: 'テーブル', emoji: '🪑', cost: 40, coin: 1, note: 'みんなで かこむ' },
-  { id: 'lamp', label: 'ランプ', emoji: '🪔', cost: 45, coin: 1, note: 'よるも あかるい' },
-  { id: 'rug', label: 'カーペット', emoji: '🧶', cost: 55, coin: 1, note: 'ふかふか' },
-  { id: 'bed', label: 'ベッド', emoji: '🛏️', cost: 60, coin: 2, note: 'よく ねむれる' },
-  { id: 'cake', label: 'ケーキ', emoji: '🍰', cost: 70, coin: 2, note: 'おやつの じかん' },
-  { id: 'books', label: 'ほんだな', emoji: '📚', cost: 80, coin: 2, note: '本が よめる' },
-  { id: 'plant', label: 'かんよう しょくぶつ', emoji: '🪴', cost: 90, coin: 2, note: 'みどりが ふえる' },
-  { id: 'tv', label: 'テレビ', emoji: '📺', cost: 120, coin: 3, note: 'みんなで 見る' },
-  { id: 'fish', label: 'きんぎょばち', emoji: '🐠', cost: 140, coin: 3, note: 'ゆらゆら' },
-  { id: 'game', label: 'ゲームき', emoji: '🎮', cost: 180, coin: 4, note: 'あそべる' },
-  { id: 'cat', label: 'ねこ', emoji: '🐈', cost: 220, coin: 4, note: 'ごろごろ する' },
-  { id: 'piano', label: 'ピアノ', emoji: '🎹', cost: 280, coin: 5, note: 'おんがくが 鳴る' },
+  // ── いえの もの
+  { id: 'table', label: 'テーブル', emoji: '🪑', cat: 'house', cost: 40, coin: 1, note: 'みんなで かこむ' },
+  { id: 'lamp', label: 'ランプ', emoji: '🪔', cat: 'house', cost: 45, coin: 1, note: 'よるも あかるい' },
+  { id: 'rug', label: 'カーペット', emoji: '🧶', cat: 'house', cost: 55, coin: 1, note: 'ふかふか' },
+  { id: 'bed', label: 'ベッド', emoji: '🛏️', cat: 'house', cost: 60, coin: 2, note: 'よく ねむれる' },
+  { id: 'clock', label: 'とけい', emoji: '🕰️', cat: 'house', cost: 70, coin: 2, note: 'じかんが わかる' },
+  { id: 'mirror', label: 'かがみ', emoji: '🪞', cat: 'house', cost: 75, coin: 2, note: 'みだしなみ' },
+  { id: 'books', label: 'ほんだな', emoji: '📚', cat: 'house', cost: 80, coin: 2, note: '本が よめる' },
+  { id: 'chest', label: 'たんす', emoji: '🗄️', cat: 'house', cost: 95, coin: 2, note: 'しまえる' },
+  { id: 'sofa', label: 'ソファ', emoji: '🛋️', cat: 'house', cost: 150, coin: 3, note: 'ごろんと できる' },
+  { id: 'tv', label: 'テレビ', emoji: '📺', cat: 'house', cost: 120, coin: 3, note: 'みんなで 見る' },
+  { id: 'kitchen', label: 'キッチン', emoji: '🍳', cat: 'house', cost: 170, coin: 4, note: 'りょうりが できる' },
+  { id: 'bath', label: 'おふろ', emoji: '🛁', cat: 'house', cost: 200, coin: 4, note: 'あったまる' },
+  { id: 'pc', label: 'パソコン', emoji: '💻', cat: 'house', cost: 240, coin: 5, note: 'しごとも できる' },
+  { id: 'aircon', label: 'エアコン', emoji: '❄️', cat: 'house', cost: 260, coin: 5, note: 'すずしい' },
+
+  // ── あそぶ もの
+  { id: 'ball', label: 'ボール', emoji: '⚽', cat: 'fun', cost: 35, coin: 1, note: 'けって あそぶ' },
+  { id: 'balloon', label: 'ふうせん', emoji: '🎈', cat: 'fun', cost: 40, coin: 1, note: 'ふわふわ' },
+  { id: 'blocks', label: 'つみき', emoji: '🧱', cat: 'fun', cost: 60, coin: 2, note: 'つみあげる' },
+  { id: 'puzzle', label: 'パズル', emoji: '🧩', cat: 'fun', cost: 70, coin: 2, note: 'あたまを つかう' },
+  { id: 'bear', label: 'ぬいぐるみ', emoji: '🧸', cat: 'fun', cost: 90, coin: 2, note: 'だっこ できる' },
+  { id: 'drum', label: 'たいこ', emoji: '🥁', cat: 'fun', cost: 110, coin: 3, note: 'ドンドン 鳴る' },
+  { id: 'radio', label: 'ラジカセ', emoji: '📻', cat: 'fun', cost: 130, coin: 3, note: 'おんがくが 流れる' },
+  { id: 'game', label: 'ゲームき', emoji: '🎮', cat: 'fun', cost: 180, coin: 4, note: 'あそべる' },
+  { id: 'guitar', label: 'ギター', emoji: '🎸', cat: 'fun', cost: 210, coin: 4, note: 'かっこいい おと' },
+  { id: 'robot', label: 'ロボット', emoji: '🤖', cat: 'fun', cost: 260, coin: 5, note: 'うごいて くれる' },
+  { id: 'piano', label: 'ピアノ', emoji: '🎹', cat: 'fun', cost: 280, coin: 5, note: 'おんがくが 鳴る' },
+  { id: 'train', label: 'でんしゃの おもちゃ', emoji: '🚂', cat: 'fun', cost: 320, coin: 6, note: 'へやを はしる' },
+
+  // ── たべもの
+  { id: 'juice', label: 'ジュース', emoji: '🧃', cat: 'food', cost: 25, coin: 1, note: 'つめたい' },
+  { id: 'donut', label: 'ドーナツ', emoji: '🍩', cat: 'food', cost: 30, coin: 1, note: 'あまい' },
+  { id: 'popcorn', label: 'ポップコーン', emoji: '🍿', cat: 'food', cost: 35, coin: 1, note: 'ぽんぽん はねる' },
+  { id: 'pudding', label: 'プリン', emoji: '🍮', cat: 'food', cost: 45, coin: 1, note: 'ぷるぷる' },
+  { id: 'cake', label: 'ケーキ', emoji: '🍰', cat: 'food', cost: 70, coin: 2, note: 'おやつの じかん' },
+  { id: 'pizza', label: 'ピザ', emoji: '🍕', cat: 'food', cost: 90, coin: 2, note: 'みんなで わける' },
+  { id: 'sushi', label: 'おすし', emoji: '🍣', cat: 'food', cost: 120, coin: 3, note: 'ごちそう' },
+  { id: 'icecream', label: 'アイス', emoji: '🍨', cat: 'food', cost: 60, coin: 2, note: 'とけない うちに' },
+
+  // ── いきもの
+  { id: 'butterfly', label: 'ちょうちょ', emoji: '🦋', cat: 'pet', cost: 60, coin: 2, note: 'ひらひら とぶ' },
+  { id: 'fish', label: 'きんぎょばち', emoji: '🐠', cat: 'pet', cost: 140, coin: 3, note: 'ゆらゆら' },
+  { id: 'hamster', label: 'ハムスター', emoji: '🐹', cat: 'pet', cost: 160, coin: 3, note: 'ちょこちょこ うごく' },
+  { id: 'turtle', label: 'かめ', emoji: '🐢', cat: 'pet', cost: 180, coin: 4, note: 'のんびり' },
+  { id: 'rabbit', label: 'うさぎ', emoji: '🐰', cat: 'pet', cost: 200, coin: 4, note: 'ぴょんぴょん' },
+  { id: 'cat', label: 'ねこ', emoji: '🐈', cat: 'pet', cost: 220, coin: 4, note: 'ごろごろ する' },
+  { id: 'bird', label: 'インコ', emoji: '🦜', cat: 'pet', cost: 240, coin: 5, note: 'おしゃべり する' },
+  { id: 'dog', label: 'いぬ', emoji: '🐕', cat: 'pet', cost: 280, coin: 5, note: 'いっしょに あそべる' },
+
+  // ── かざり
+  { id: 'plant', label: 'かんよう しょくぶつ', emoji: '🪴', cat: 'deco', cost: 90, coin: 2, note: 'みどりが ふえる' },
+  { id: 'sunflower', label: 'ひまわり', emoji: '🌻', cat: 'deco', cost: 50, coin: 1, note: 'なつの はな' },
+  { id: 'sakura', label: 'さくら', emoji: '🌸', cat: 'deco', cost: 80, coin: 2, note: 'はるの はな' },
+  { id: 'cactus', label: 'サボテン', emoji: '🌵', cat: 'deco', cost: 65, coin: 2, note: 'とげとげ' },
+  { id: 'star', label: 'ほしの ライト', emoji: '🌟', cat: 'deco', cost: 110, coin: 3, note: 'きらきら ひかる' },
+  { id: 'rainbow', label: 'にじの え', emoji: '🌈', cat: 'deco', cost: 130, coin: 3, note: 'かべが あかるく なる' },
+  { id: 'trophy', label: 'トロフィー', emoji: '🏆', cat: 'deco', cost: 300, coin: 5, note: 'じまんの ひとつ' },
+  { id: 'crown', label: 'おうかん', emoji: '👑', cat: 'deco', cost: 400, coin: 7, note: 'とても りっぱ' },
+  { id: 'gem', label: 'たからばこ', emoji: '💎', cat: 'deco', cost: 500, coin: 9, note: 'きらめく たから' },
 ];
 
 export const furnitureById = (id: string): Furniture | null =>
   FURNITURE.find((f) => f.id === id) ?? null;
+
+/**
+ * おみせが 売る もの。
+ *
+ * 買うのは おみせ、置くのは おうち、と 分けて ある。たべものは コンビニ、
+ * それ いがいは かぐや。
+ */
+export const SHOP_SELLS: Record<string, readonly FurnitureCat[]> = {
+  furnishop: ['house', 'fun', 'pet', 'deco'],
+  konbini: ['food'],
+};
+
+export const shopSells = (buildingId: string | null): readonly FurnitureCat[] | null =>
+  (buildingId && SHOP_SELLS[buildingId]) || null;
 
 /** キャラの 名前の もと。思いつかない ときに ひとつ もらう。 */
 export const NAME_SEEDS: readonly string[] = [
