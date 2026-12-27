@@ -414,6 +414,8 @@ export type CityView = {
   readonly t: number;
   /** 事件の しるし。出ている あいだ、まちの 上に 大きく 出す。 */
   readonly alarm?: string | null;
+  /** おまつり中の かいじょうの マス。はなびが 上がる。 */
+  readonly party?: number | null;
 };
 
 /** まちを 1まい 描く。 */
@@ -577,6 +579,26 @@ export const drawCity = (
     );
   }
 
+  // おまつり中の かいじょう。はなびと ちょうちんで、どこで やって いるか 分かる。
+  if (view.party !== null && view.party !== undefined) {
+    const c = view.party % COLS;
+    const r = Math.floor(view.party / COLS);
+    const px = lay.padX + (c + 0.5) * lay.tileW;
+    const py = lay.gridTop + (r + 1) * lay.tileH;
+    const bw = lay.tileW * (0.62 + r * 0.06);
+    g.save();
+    g.globalAlpha = 0.35 + Math.abs(Math.sin(view.t * 3)) * 0.3;
+    g.fillStyle = '#fde68a';
+    g.beginPath();
+    g.arc(px, py - bw * 0.5, bw * 1.1, 0, Math.PI * 2);
+    g.fill();
+    g.globalAlpha = 1;
+    g.font = `${Math.round(bw * 0.7)}px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
+    g.textAlign = 'center';
+    g.fillText('🎆', px, py - bw * 1.25 - Math.abs(Math.sin(view.t * 2.5)) * bw * 0.25);
+    g.restore();
+  }
+
   // 事件。まちの 上に かぶせる。赤い ふちと、ゆれる しるしで「ふつうでは ない」のを
   // ひとめで 分かるように する。
   if (view.alarm) {
@@ -640,6 +662,8 @@ export type RoomView = {
   readonly t: number;
   /** おみせの とき、たなに ならぶ 売りもの。おうちの ときは 無い。 */
   readonly shopItems?: readonly Furniture[];
+  /** おまつり中。ちょうちんと はなびと かみふぶきを 足す。 */
+  readonly party?: boolean;
 };
 
 /** おうちの 中。かべと ゆかと、置き場の ごばん。 */
@@ -770,6 +794,8 @@ export const drawRoom = (
     g.textBaseline = 'alphabetic';
   }
 
+  if (view.party) drawParty(g, w, h, box.floorTop, view.t);
+
   // どの たてものの 中か。
   g.font = `bold ${Math.round(Math.min(16, w * 0.036))}px 'Hiragino Maru Gothic ProN',system-ui,sans-serif`;
   g.textAlign = 'left';
@@ -778,6 +804,72 @@ export const drawRoom = (
   g.strokeText(`${view.cityName}の ${view.building.label}`, 10, 22);
   g.fillStyle = '#78350f';
   g.fillText(`${view.cityName}の ${view.building.label}`, 10, 22);
+};
+
+/**
+ * おまつりの かざり。
+ *
+ * ちょうちんを つなぎ、まどの そとに はなびを 上げ、かみふぶきを 降らせる。
+ * かいじょうの 絵を 1まい 用意するのでは なく、いつもの へやの 上に かぶせる——
+ * 置いた 家具も そのまま 見える ほうが、自分の かいじょうに なる。
+ */
+const drawParty = (
+  g: CanvasRenderingContext2D, w: number, h: number, floorTop: number, t: number,
+): void => {
+  // はなび（まどの あたり）。
+  for (let i = 0; i < 3; i++) {
+    const phase = (t * 0.6 + i * 0.37) % 1;
+    const cx = w * (0.2 + i * 0.3);
+    const cy = floorTop * (0.3 + (i % 2) * 0.18);
+    const rad = floorTop * 0.3 * phase;
+    g.save();
+    g.globalAlpha = (1 - phase) * 0.9;
+    g.strokeStyle = ['#fca5a5', '#fde68a', '#a5f3fc'][i];
+    g.lineWidth = 3;
+    for (let k = 0; k < 10; k++) {
+      const a = (Math.PI * 2 * k) / 10;
+      g.beginPath();
+      g.moveTo(cx + Math.cos(a) * rad * 0.45, cy + Math.sin(a) * rad * 0.45);
+      g.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
+      g.stroke();
+    }
+    g.restore();
+  }
+
+  // ちょうちん。かべの 上に ひもで つなぐ。
+  const lanterns = 7;
+  g.strokeStyle = '#78350f';
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(0, floorTop * 0.12);
+  g.quadraticCurveTo(w / 2, floorTop * 0.22, w, floorTop * 0.12);
+  g.stroke();
+  for (let i = 0; i < lanterns; i++) {
+    const f = (i + 0.5) / lanterns;
+    const x = w * f;
+    const y = floorTop * (0.12 + 0.1 * Math.sin(Math.PI * f)) + 10;
+    const sway = Math.sin(t * 2 + i) * 2;
+    g.fillStyle = i % 2 === 0 ? '#ef4444' : '#fbbf24';
+    g.beginPath();
+    g.ellipse(x + sway, y + 8, 7, 10, 0, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = 'rgba(0,0,0,.4)';
+    g.lineWidth = 1.5;
+    g.stroke();
+  }
+
+  // かみふぶき。
+  for (let i = 0; i < 18; i++) {
+    const seed = i * 97;
+    const x = ((seed * 13) % 100) / 100 * w;
+    const fall = ((t * (30 + (i % 5) * 12) + seed) % (h + 40)) - 20;
+    g.save();
+    g.translate(x + Math.sin(t * 2 + i) * 6, fall);
+    g.rotate(t * 2 + i);
+    g.fillStyle = ['#f472b6', '#facc15', '#4ade80', '#38bdf8'][i % 4];
+    g.fillRect(-3, -3, 6, 6);
+    g.restore();
+  }
 };
 
 // ── せかいちず ─────────────────────────────────────────────────────
@@ -810,6 +902,8 @@ export type WorldView = {
   readonly t: number;
   /** いま 事件が おきている まち。「！」を 出す。 */
   readonly alarms?: readonly string[];
+  /** いま おまつりを やって いる まち。はなびを 出す。 */
+  readonly parties?: readonly string[];
 };
 
 export const drawWorld = (
@@ -873,6 +967,13 @@ export const drawWorld = (
       g.textBaseline = 'middle';
       g.fillText('!', p.x, p.y - 19 - hop);
       g.textBaseline = 'alphabetic';
+    }
+
+    if (view.parties?.includes(city.id)) {
+      const hop = Math.abs(Math.sin(view.t * 3)) * 5;
+      g.font = `18px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
+      g.textAlign = 'center';
+      g.fillText('🎆', p.x, p.y - 16 - hop);
     }
 
     g.font = `bold 11px 'Hiragino Maru Gothic ProN',system-ui,sans-serif`;

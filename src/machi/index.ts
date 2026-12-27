@@ -241,6 +241,15 @@ export const mountMachi: GameMount = (host, ctx) => {
    * たたかえるし、行かなければ そのまちの 人たちだけで なんとかする。
    */
   const pending = new Map<string, { event: TownEvent; deadline: number }>();
+  /**
+   * いま おまつりを やって いる かいじょう。
+   *
+   * おまつりは その場で コインを もらって 終わりだった。かいじょうを 建てて あれば、
+   * そこへ 行って 中に 入れる ように した——建てた ものが 事件と つながる。
+   */
+  let festival: { city: string; tile: number; until: number; prize: number } | null = null;
+  /** おまつりが つづく 時間。 */
+  const PARTY_MS = 60000;
   const music = createMusic();
   /** つぎの 事件の 時こく。 */
   let eventAt = 0;
@@ -358,6 +367,10 @@ export const mountMachi: GameMount = (host, ctx) => {
 
   const refreshHint = (): void => {
     if (view === 'room') {
+      if (festival && festival.city === here() && festival.tile === roomTile) {
+        hintEl.textContent = 'おまつりの かいじょう！ みんなが あつまって いる。たのしもう。';
+        return;
+      }
       const sells = roomTile === null ? null : shopSells(tilesOf(state, here())[roomTile]);
       if (sells) {
         hintEl.textContent = 'ほしい ものを えらんで 買おう。買った ものは おうちで 置けるよ。';
@@ -370,6 +383,10 @@ export const mountMachi: GameMount = (host, ctx) => {
     }
     if (view === 'world') {
       hintEl.textContent = 'いきたい まちを 下の ボタンか 地図の 点から えらぼう。🔒 の まちは、せかいの じんこうが とどくと ひらく。';
+      return;
+    }
+    if (festival && festival.city === here()) {
+      hintEl.textContent = '🎆 かいじょうで おまつり！ はなびの たてものを タップして 入ろう。';
       return;
     }
     if (selected === null) {
@@ -604,7 +621,9 @@ export const mountMachi: GameMount = (host, ctx) => {
       const cats = sells ?? FURNITURE_CATS.map((c) => c.id);
       if (!cats.includes(roomCat as never)) roomCat = cats[0];
       const stockSig = Object.entries(state.stock).map(([k, v]) => `${k}${v}`).join(',');
-      const key = `r|${here()}|${roomTile}|${roomSlot}|${roomCat}|${slots.join(',')}|${stockSig}`;
+      const party = festival !== null && festival.city === here() && festival.tile === roomTile;
+      const key = `r|${here()}|${roomTile}|${roomSlot}|${roomCat}|${slots.join(',')}|${stockSig}`
+        + `|${party ? 'party' : ''}`;
       if (key === buildsKey) {
         refreshAfford();
         return;
@@ -635,6 +654,17 @@ export const mountMachi: GameMount = (host, ctx) => {
       }
       row.append(back, side);
       buildsEl.appendChild(row);
+
+      // おまつり中の かいじょう。かざって あるほど たくさん もらえる。
+      if (party) {
+        const decor = slots.filter((x) => x).length;
+        const join = document.createElement('button');
+        join.className = 'mc-btn ring';
+        join.style.gridColumn = '1 / -1';
+        join.textContent = `🎉 おまつりを たのしむ（🪙+${(festival?.prize ?? 0) + decor * 25}）`;
+        join.addEventListener('click', enjoyParty);
+        buildsEl.appendChild(join);
+      }
 
       // おうちで、まだ 何も 持って いない とき。どこで 買うのかを 出す。
       if (!sells && Object.keys(state.stock).length === 0) {
@@ -711,7 +741,7 @@ export const mountMachi: GameMount = (host, ctx) => {
     }
 
     const key = view === 'world'
-      ? `w|${here()}|${state.opened.join(',')}|${[...pending.keys()].join(',')}`
+      ? `w|${here()}|${state.opened.join(',')}|${[...pending.keys()].join(',')}|${festival?.city ?? ''}`
         + `|${CITIES.map((c) => popOfCity(state, c.id)).join(',')}`
       : `c|${here()}|${selected}|${selected === null ? '' : tilesHere[selected] ?? ''}`;
     if (key === buildsKey) {
@@ -736,8 +766,9 @@ export const mountMachi: GameMount = (host, ctx) => {
         const nm = document.createElement('span');
         nm.className = 'nm';
         const got = pending.get(city.id);
+        const fes = festival !== null && festival.city === city.id;
         nm.textContent = open
-          ? `${got ? `${got.event.emoji}❗ ` : ''}${city.name}`
+          ? `${got ? `${got.event.emoji}❗ ` : fes ? '🎆 ' : ''}${city.name}`
           : `🔒 ${city.name}`;
         const sub = document.createElement('span');
         sub.className = 'cost';
@@ -748,7 +779,9 @@ export const mountMachi: GameMount = (host, ctx) => {
           ? `せかいで ${city.needPop}人（あと ${Math.max(0, city.needPop - pop)}）`
           : got
             ? `${got.event.label} いそごう！`
-            : `👥 ${popOfCity(state, city.id)}人`;
+            : fes
+              ? 'おまつり ちゅう！'
+              : `👥 ${popOfCity(state, city.id)}人`;
         card.append(nm, sub, gain);
         card.addEventListener('click', () => {
           if (!open) {
@@ -799,8 +832,11 @@ export const mountMachi: GameMount = (host, ctx) => {
     worldBtn.classList.toggle('on', view === 'world');
     // よその まちで 事件が 待って いたら、地図の ボタンに「！」を 出す。まちの
     // 画面から でも 気づけるように。
-    worldBtn.textContent = pending.size > 0 ? '🗺 せかいちず ❗' : '🗺 せかいちず';
-    worldBtn.classList.toggle('ring', pending.size > 0);
+    const away = festival !== null && festival.city !== here();
+    worldBtn.textContent = pending.size > 0
+      ? '🗺 せかいちず ❗'
+      : away ? '🗺 せかいちず 🎆' : '🗺 せかいちず';
+    worldBtn.classList.toggle('ring', pending.size > 0 || away);
   };
 
   /** おうちの 中を 見る。えらんだ しゅんかんに 開くので、ボタンを 1つ はさまない。 */
@@ -1292,6 +1328,33 @@ export const mountMachi: GameMount = (host, ctx) => {
     refresh();
   };
 
+  /** かいじょうに 入って おまつりを たのしむ。かざって あるほど たくさん もらえる。 */
+  const enjoyParty = (): void => {
+    if (!festival) return;
+    const slots = roomOf(state, festival.city, festival.tile);
+    const decor = slots.filter((x) => x).length;
+    const prize = festival.prize + decor * 25;
+    state.coins += prize;
+    addLog(state, `🎆 ${cityById(festival.city).name}の おまつりを たのしんだ（🪙+${prize}）`);
+    festival = null;
+    persist();
+    music.sfx('win');
+    toast(`たのしかった！ 🪙+${prize}`);
+    refresh();
+  };
+
+  /** 行かなかった ときの おまつり。まちの みんなで たのしむ。 */
+  const endParty = (): void => {
+    if (!festival) return;
+    const name = cityById(festival.city).name;
+    state.coins += festival.prize;
+    addLog(state, `🎆 ${name}の おまつりが おわった（🪙+${festival.prize}）`);
+    festival = null;
+    persist();
+    toast(`${name}の おまつりは おわった`);
+    refresh();
+  };
+
   const startEvent = (): void => {
     const hereId = here();
     const places = livableCities().filter((id) => !pending.has(id));
@@ -1306,6 +1369,21 @@ export const mountMachi: GameMount = (host, ctx) => {
     else return;
 
     const event = pickEvent(worldPop(state));
+
+    // おまつりで、その まちに かいじょうが 建って いれば、そこで ひらく。
+    if (event.id === 'festival' && !festival) {
+      const at = findShop(pick, 'festival');
+      if (at !== null) {
+        festival = { city: pick, tile: at, until: Date.now() + PARTY_MS, prize: event.prize };
+        addLog(state, `🎆 ${cityById(pick).name}の かいじょうで おまつりが はじまった`);
+        music.sfx('win');
+        toast(`🎆 ${cityById(pick).name}で おまつり！ かいじょうへ いこう`);
+        persist();
+        refresh();
+        return;
+      }
+    }
+
     if (pick === hereId) {
       openBattle(hereId, event);
       return;
@@ -1326,6 +1404,7 @@ export const mountMachi: GameMount = (host, ctx) => {
       // えらんで いる マスが 工事ちゅうなら、のこり びょうすうを 進める。
       if (selected !== null && isWorking(state, here(), selected)) refreshHint();
     }
+    if (loaded && festival && Date.now() >= festival.until) endParty();
     if (loaded) {
       // 待って いる 事件の 時間ぎれ。その まちの 人たちだけで かたづける。
       for (const [cityId, got] of [...pending]) {
@@ -1362,6 +1441,7 @@ export const mountMachi: GameMount = (host, ctx) => {
       drawWorld(g, cw, ch, {
         cities: CITIES, opened: state.opened, here: here(), pop: worldPop(state), t,
         alarms: [...pending.keys()],
+        parties: festival ? [festival.city] : [],
       });
     } else if (view === 'room' && roomTile !== null) {
       const city = cityById(here());
@@ -1374,9 +1454,13 @@ export const mountMachi: GameMount = (host, ctx) => {
         tilesOf(state, city.id).forEach((id, i) => {
           if (id && !isWorking(state, city.id, i)) homes.push(i);
         });
-        const inside = residentSpots(residentsOf(people, city.id), homes, t)
-          .filter((spot) => spot.mode === 'inside' && spot.tile === roomTile)
-          .map((spot) => spot.person);
+        const party = festival !== null && festival.city === city.id && festival.tile === roomTile;
+        // おまつりの あいだは、まちじゅうの みんなが かいじょうに あつまる。
+        const inside = party
+          ? residentsOf(people, city.id)
+          : residentSpots(residentsOf(people, city.id), homes, t)
+            .filter((spot) => spot.mode === 'inside' && spot.tile === roomTile)
+            .map((spot) => spot.person);
         const sells = shopSells(tilesOf(state, city.id)[roomTile]);
         drawRoom(g, cw, ch, cache, {
           building: b,
@@ -1386,6 +1470,7 @@ export const mountMachi: GameMount = (host, ctx) => {
           inside,
           t,
           shopItems: sells ? FURNITURE.filter((f) => f.cat === roomCat) : undefined,
+          party,
         });
       }
     } else {
@@ -1396,6 +1481,7 @@ export const mountMachi: GameMount = (host, ctx) => {
         residents: residentsOf(people, city.id),
         selected,
         t,
+        party: festival && festival.city === city.id ? festival.tile : null,
         progress: (tile) => workProgress(state, city.id, tile),
         leftSec: (tile) => Math.max(0, Math.ceil(
           ((state.works[workKey(city.id, tile)] ?? 0) - Date.now()) / 1000)),
