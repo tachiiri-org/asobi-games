@@ -248,8 +248,13 @@ export const mountMachi: GameMount = (host, ctx) => {
    * そこへ 行って 中に 入れる ように した——建てた ものが 事件と つながる。
    */
   let festival: { city: string; tile: number; until: number; prize: number } | null = null;
-  /** おまつりが つづく 時間。 */
-  const PARTY_MS = 60000;
+  /**
+   * おまつりが つづく 時間。
+   *
+   * はじめ 60びょうに して いたが、「もっと 長く」との ことで 3ぷんに した。
+   * べつの まちに いる ときも、もどって 入るのに じゅうぶん 間に合う。
+   */
+  const PARTY_MS = 180000;
   const music = createMusic();
   /** つぎの 事件の 時こく。 */
   let eventAt = 0;
@@ -368,7 +373,7 @@ export const mountMachi: GameMount = (host, ctx) => {
   const refreshHint = (): void => {
     if (view === 'room') {
       if (festival && festival.city === here() && festival.tile === roomTile) {
-        hintEl.textContent = 'おまつりの かいじょう！ みんなが あつまって いる。たのしもう。';
+        hintEl.textContent = `おまつりの かいじょう！ みんなが あつまって いる。たのしもう（${partyLeft()}）。`;
         return;
       }
       const sells = roomTile === null ? null : shopSells(tilesOf(state, here())[roomTile]);
@@ -386,7 +391,7 @@ export const mountMachi: GameMount = (host, ctx) => {
       return;
     }
     if (festival && festival.city === here()) {
-      hintEl.textContent = '🎆 かいじょうで おまつり！ はなびの たてものを タップして 入ろう。';
+      hintEl.textContent = `🎆 かいじょうで おまつり！ はなびの たてものを タップして 入ろう（${partyLeft()}）。`;
       return;
     }
     if (selected === null) {
@@ -1328,6 +1333,13 @@ export const mountMachi: GameMount = (host, ctx) => {
     refresh();
   };
 
+  /** おまつりの のこり 時間。「あと 2ふん」「あと 40びょう」。 */
+  const partyLeft = (): string => {
+    if (!festival) return '';
+    const sec = Math.max(0, Math.ceil((festival.until - Date.now()) / 1000));
+    return sec >= 60 ? `あと ${Math.ceil(sec / 60)}ふん` : `あと ${sec}びょう`;
+  };
+
   /** かいじょうに 入って おまつりを たのしむ。かざって あるほど たくさん もらえる。 */
   const enjoyParty = (): void => {
     if (!festival) return;
@@ -1401,8 +1413,8 @@ export const mountMachi: GameMount = (host, ctx) => {
   const tick = (): void => {
     if (loaded) {
       finishWorks();
-      // えらんで いる マスが 工事ちゅうなら、のこり びょうすうを 進める。
-      if (selected !== null && isWorking(state, here(), selected)) refreshHint();
+      // えらんで いる マスが 工事ちゅう／おまつり中なら、のこりを 進める。
+      if (festival || (selected !== null && isWorking(state, here(), selected))) refreshHint();
     }
     if (loaded && festival && Date.now() >= festival.until) endParty();
     if (loaded) {

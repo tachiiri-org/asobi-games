@@ -95,6 +95,25 @@ export const drawPerson = (
   g.restore();
 };
 
+/**
+ * 絵文字を 1つ 描く。
+ *
+ * canvas の fillText は、色つきの 絵文字が 無い 端末では「いまの 色」で 形だけを
+ * 描く。うすい 色の まま 描くと、置いた ものが かすんで 見える（じっさい そう
+ * 見えると 言われた）。だから 必ず こい 色に してから 描く。
+ */
+const emoji = (
+  g: CanvasRenderingContext2D, mark: string, x: number, y: number, size: number,
+): void => {
+  g.save();
+  g.font = `${Math.round(size)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",`
+    + 'system-ui,sans-serif';
+  g.textAlign = 'center';
+  g.fillStyle = '#1f2937';
+  g.fillText(mark, x, y);
+  g.restore();
+};
+
 const windows = (
   g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, lit: boolean,
 ): void => {
@@ -266,10 +285,8 @@ export const drawBuilding = (
   }
 
   if (b.mark) {
-    g.font = `${Math.round(w * 0.4)}px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
-    g.textAlign = 'center';
     g.textBaseline = 'alphabetic';
-    g.fillText(b.mark, cx, markY);
+    emoji(g, b.mark, cx, markY, w * 0.4);
   }
   g.restore();
 };
@@ -362,11 +379,9 @@ export const drawWork = (
   g.globalAlpha = 1;
   g.restore();
 
-  g.font = `${Math.round(w * 0.42)}px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
-  g.textAlign = 'center';
-  g.fillText('🚧', cx - w * 0.78, baseY);
+  emoji(g, '🚧', cx - w * 0.78, baseY, w * 0.42);
   // はたらいて いる 人。上下に はねる。
-  g.fillText('👷', cx + w * 0.34, baseY - Math.abs(Math.sin(t * 4)) * w * 0.22);
+  emoji(g, '👷', cx + w * 0.34, baseY - Math.abs(Math.sin(t * 4)) * w * 0.22, w * 0.42);
 };
 
 /**
@@ -593,9 +608,7 @@ export const drawCity = (
     g.arc(px, py - bw * 0.5, bw * 1.1, 0, Math.PI * 2);
     g.fill();
     g.globalAlpha = 1;
-    g.font = `${Math.round(bw * 0.7)}px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
-    g.textAlign = 'center';
-    g.fillText('🎆', px, py - bw * 1.25 - Math.abs(Math.sin(view.t * 2.5)) * bw * 0.25);
+    emoji(g, '🎆', px, py - bw * 1.25 - Math.abs(Math.sin(view.t * 2.5)) * bw * 0.25, bw * 0.7);
     g.restore();
   }
 
@@ -610,9 +623,7 @@ export const drawCity = (
     g.fillRect(0, 0, w, h);
     g.save();
     g.translate(w / 2 + Math.sin(view.t * 9) * 2.5, lay.skyH + 14 + Math.sin(view.t * 6) * 2);
-    g.font = `${Math.round(w * 0.2)}px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
-    g.textAlign = 'center';
-    g.fillText(view.alarm, 0, 0);
+    emoji(g, view.alarm, 0, 0, w * 0.2);
     g.restore();
   }
 
@@ -741,10 +752,8 @@ export const drawRoom = (
       const y = box.floorTop + box.pad + row * box.slotH;
       g.fillStyle = '#92400e';
       g.fillRect(x + 4, y + box.slotH * 0.78, box.slotW - 8, Math.max(3, box.slotH * 0.07));
-      g.font = `${Math.round(Math.min(box.slotW, box.slotH) * 0.5)}px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
-      g.textAlign = 'center';
       g.textBaseline = 'middle';
-      g.fillText(item.emoji, x + box.slotW / 2, y + box.slotH * 0.42);
+      emoji(g, item.emoji, x + box.slotW / 2, y + box.slotH * 0.42, Math.min(box.slotW, box.slotH) * 0.62);
       g.textBaseline = 'alphabetic';
       g.font = `bold ${Math.round(Math.min(13, box.slotW * 0.22))}px 'Hiragino Maru Gothic ProN',system-ui,sans-serif`;
       g.fillStyle = '#78350f';
@@ -783,14 +792,19 @@ export const drawRoom = (
     if (!id) continue;
     const item = furnitureById(id);
     if (!item) continue;
-    g.fillStyle = 'rgba(0,0,0,.14)';
+    // 下じき。木の ゆかの 上だと 絵が 沈むので、白い 台を しいて 浮かせる。
+    const cx = x + box.slotW / 2;
+    const plate = Math.min(box.slotW, box.slotH) * 0.42;
+    g.fillStyle = 'rgba(255,255,255,.72)';
     g.beginPath();
-    g.ellipse(x + box.slotW / 2, y + box.slotH * 0.86, box.slotW * 0.3, box.slotH * 0.08, 0, 0, Math.PI * 2);
+    g.ellipse(cx, y + box.slotH * 0.62, plate, plate * 0.55, 0, 0, Math.PI * 2);
     g.fill();
-    g.font = `${Math.round(Math.min(box.slotW, box.slotH) * 0.6)}px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
-    g.textAlign = 'center';
+    g.fillStyle = 'rgba(0,0,0,.18)';
+    g.beginPath();
+    g.ellipse(cx, y + box.slotH * 0.84, box.slotW * 0.28, box.slotH * 0.07, 0, 0, Math.PI * 2);
+    g.fill();
     g.textBaseline = 'middle';
-    g.fillText(item.emoji, x + box.slotW / 2, y + box.slotH * 0.48);
+    emoji(g, item.emoji, cx, y + box.slotH * 0.5, Math.min(box.slotW, box.slotH) * 0.74);
     g.textBaseline = 'alphabetic';
   }
 
@@ -971,9 +985,7 @@ export const drawWorld = (
 
     if (view.parties?.includes(city.id)) {
       const hop = Math.abs(Math.sin(view.t * 3)) * 5;
-      g.font = `18px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif`;
-      g.textAlign = 'center';
-      g.fillText('🎆', p.x, p.y - 16 - hop);
+      emoji(g, '🎆', p.x, p.y - 16 - hop, 18);
     }
 
     g.font = `bold 11px 'Hiragino Maru Gothic ProN',system-ui,sans-serif`;
